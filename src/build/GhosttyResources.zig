@@ -125,6 +125,31 @@ pub fn init(b: *std.Build, cfg: *const Config, deps: *const SharedDeps) !Ghostty
         try steps.append(b.allocator, &install_step.step);
     }
 
+    // Wex's agent skills, which +claude-hooks installs
+    {
+        const install_step = b.addInstallDirectory(.{
+            .source_dir = b.path("skills"),
+            .install_dir = .{ .custom = "share" },
+            .install_subdir = b.pathJoin(&.{ "ghostty", "lostty-skills" }),
+        });
+        try steps.append(b.allocator, &install_step.step);
+    }
+
+    // Wex's Claude Code mods, which each pane loads through
+    // CLAUDE_CODE_PLUGIN_DIRS. Without their tests, or the type files
+    // Claude Code writes into a mod's folder as it loads it: those change
+    // with Claude Code, and a copy that changes makes every Claude
+    // terminal reload the mod and print "changed — reloaded".
+    {
+        const install_step = b.addInstallDirectory(.{
+            .source_dir = b.path("mods"),
+            .install_dir = .{ .custom = "share" },
+            .install_subdir = b.pathJoin(&.{ "ghostty", "lostty-mods" }),
+            .exclude_extensions = &.{ ".test.ts", ".test.tsx", ".d.ts", "tsconfig.json", ".gitignore" },
+        });
+        try steps.append(b.allocator, &install_step.step);
+    }
+
     // Themes
     if (cfg.emit_themes) {
         if (b.lazyDependency("iterm2_themes", .{})) |upstream| {

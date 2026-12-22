@@ -223,6 +223,10 @@ pub fn init(
     const cols = opts.cols;
     const rows = opts.rows;
 
+    // The screens and scrolling region need at least one row and column.
+    // Check this before allocating so there is nothing to clean up.
+    if (cols == 0 or rows == 0) return error.InvalidValue;
+
     var screen_set: ScreenSet = try .init(alloc, .{
         .cols = cols,
         .rows = rows,
@@ -13059,4 +13063,10 @@ test "Terminal: deleteLines wide char at right margin with full clear" {
     // and the orphaned spacer_tail at col 39 triggers a page integrity
     // violation in clearCells.
     try t.scrollUp(t.rows);
+}
+
+test "Terminal: init rejects zero dimensions" {
+    const alloc = testing.allocator;
+    try testing.expectError(error.InvalidValue, init(alloc, .{ .cols = 0, .rows = 5 }));
+    try testing.expectError(error.InvalidValue, init(alloc, .{ .cols = 10, .rows = 0 }));
 }

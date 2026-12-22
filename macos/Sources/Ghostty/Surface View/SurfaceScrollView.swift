@@ -200,6 +200,28 @@ class SurfaceScrollView: NSView {
     private func synchronizeSurfaceView() {
         let visibleRect = scrollView.contentView.documentVisibleRect
         surfaceView.frame.origin = visibleRect.origin
+        // Lostty: lowered by `lowered`.
+        surfaceView.frame.origin.y -= lowered
+    }
+
+    /// Lostty: how far the surface is drawn below its place, its bottom
+    /// cut off and the space above it in its background, so a short screen
+    /// sits at the bottom (wex's cards). Its grid keeps its size.
+    var lowered: CGFloat = 0 {
+        didSet {
+            guard lowered != oldValue else { return }
+            clipsToBounds = lowered > 0
+            wantsLayer = true
+            layer?.backgroundColor = lowered > 0 ? OSColor(surfaceView.derivedConfig.backgroundColor).cgColor : nil
+            synchronizeSurfaceView()
+        }
+    }
+
+    /// Lostty: a click over the space left above a lowered surface goes to it.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard lowered > 0, hit === documentView || hit === scrollView.contentView || hit === scrollView else { return hit }
+        return surfaceView
     }
 
     /// Inform the actual pty of our size change. This doesn't change the actual view

@@ -2,6 +2,14 @@ import AppKit
 import SwiftUI
 
 extension NSView {
+    /// Shown as part of `view`. A pane a zoomed split tree leaves out, such
+    /// as a stack card's other tabs, is out of the view tree, yet not
+    /// hidden, and converts points from where it last was: on its own,
+    /// `isHiddenOrHasHiddenAncestor` takes it for shown.
+    func isShown(in view: NSView) -> Bool {
+        isDescendant(of: view) && !isHiddenOrHasHiddenAncestor
+    }
+
     /// Returns true if this view is currently in the responder chain
     var isInResponderChain: Bool {
         var responder = window?.firstResponder

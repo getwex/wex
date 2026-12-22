@@ -1,0 +1,94 @@
+#!/bin/sh
+# Nothing goes to the public repo (getwex/wex) until it passes two checks:
+#
+# 1. A scan of every file in the commit, old ones too, and of every line and file
+#    name the push adds: no ignored files, keys, home folder or private words.
+# 2. A helper's audit of exactly what goes out, in <git folder>/public-audits/<full
+#    commit>.md with PASS as its first line. See
+#    .wex/team/skills/wex-installer/public-audit.md.
+#
+# Private words (other products, emails, device names) are one per line in
+# <git folder>/public-audits/private-words.txt, which is never committed.
+#
+# Installed for every worktree: cp .wex/team/hooks/pre-push "$(git rev-parse --git-common-dir)/hooks/"
+# Scan without pushing: .wex/team/hooks/pre-push --scan [commit]
+AUDITS="$(git rev-parse --git-common-dir)/public-audits"
+# The public repo started over in December 2026. Older history never goes out.
+OLD_ROOT=735932bc4a76012ee8fd78f7a3da98d85ee7ceeb
+NEW_ROOT=f05b8c16924f5e9327369309cd0b2b3e09bf5732
+KEYS='sk-ant-[A-Za-z0-9_-]{20}|sk-proj-[A-Za-z0-9_-]{20}|[sr]k_(live|test)_[A-Za-z0-9]{16}|whsec_[A-Za-z0-9]{20}|gh[pousr]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{30}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{20}|tskey-[a-z]+-[A-Za-z0-9-]{10}|BEGIN [A-Z ]*PRIVATE KEY-----'
+
+new_history() {
+  ROOTS=$(GIT_NO_REPLACE_OBJECTS=1 git rev-list --max-parents=0 "$1") || return 1
+  case "$ROOTS" in *"$OLD_ROOT"*) return 1 ;; *"$NEW_ROOT"*) return 0 ;; esac
+  return 1
+}
+
+scan() {
+  if [ ! -s "$AUDITS/private-words.txt" ]; then
+    echo "no list of private words: $AUDITS/private-words.txt" >&2
+    return 1
+  fi
+  FOUND=$(
+    WORDS=$(mktemp) || exit 1
+    trap 'rm -f "$WORDS"' EXIT
+    {
+      echo "$HOME"
+      git config user.email | /usr/bin/grep -v 'noreply'
+      cat "$AUDITS/private-words.txt"
+    } | /usr/bin/grep -v '^[[:space:]]*$' >"$WORDS"
+    NEW="$1 --not --remotes=origin"
+
+    # Force-added files keep going out unless someone looks for them.
+    {
+      git ls-tree -r --name-only "$1"
+      # shellcheck disable=SC2086
+      git log --format= --name-only --diff-filter=AR $NEW
+    } | sort -u | git check-ignore --no-index --stdin | sed 's/^/ignored file: /'
+
+    # Places only, never the text: this output lands in transcripts.
+    git grep -lIE -e "$KEYS" "$1" -- | sed 's/^/key: /'
+    git grep -liIF -f "$WORDS" "$1" -- | sed 's/^/private words: /'
+    git ls-tree -r --name-only "$1" | /usr/bin/grep -iF -f "$WORDS" | sed 's/^/private words in a file name: /'
+
+    for C in $(git rev-list $NEW); do
+      TEXT=$(git show -m --format='+%an %ae %cn %ce%n+%B' "$C" | /usr/bin/grep -a '^+')
+      printf '%s\n' "$TEXT" | /usr/bin/grep -aqE -e "$KEYS" && echo "key in history: $C"
+      printf '%s\n' "$TEXT" | /usr/bin/grep -aqiF -f "$WORDS" && echo "private words in history: $C"
+    done
+    true
+  ) || { echo "the scan couldn't run" >&2; return 1; }
+  [ -z "$FOUND" ] && return 0
+  printf '%s\n' "$FOUND" >&2
+  return 1
+}
+
+if [ "$1" = --scan ]; then
+  COMMIT=$(git rev-parse --verify "${2:-HEAD}^{commit}") || exit 1
+  scan "$COMMIT" || exit 1
+  echo "Clean: $COMMIT"
+  exit 0
+fi
+
+case "$(printf %s "$2" | tr "[:upper:]" "[:lower:]")" in *getwex/wex*|*lawliang/wex*) ;; *) exit 0 ;; esac
+while read -r _ SHA REF _; do
+  # All zeros deletes a remote branch: nothing goes out.
+  case "$SHA" in *[!0]*) ;; *) continue ;; esac
+  COMMIT=$(git rev-parse "$SHA^{commit}") || exit 1
+  if ! new_history "$COMMIT"; then
+    echo "Push stopped: $REF ($COMMIT) has history from before the repo was replaced. Move the work onto the new main first." >&2
+    exit 1
+  fi
+  # Already public: a tag or a branch on commits GitHub has.
+  [ -n "$(git rev-list -n 1 "$COMMIT" --not --remotes=origin)" ] || continue
+  if ! scan "$COMMIT"; then
+    echo "Push stopped: $REF ($COMMIT) holds what's listed above. Take it out, history included." >&2
+    exit 1
+  fi
+  if [ "$(head -n 1 "$AUDITS/$COMMIT.md" 2>/dev/null)" != PASS ]; then
+    echo "Push stopped: $REF ($COMMIT) has no passing security audit." >&2
+    echo "Have a helper audit it first: .wex/team/skills/wex-installer/public-audit.md" >&2
+    exit 1
+  fi
+done
+exit 0

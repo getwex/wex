@@ -1,0 +1,241 @@
+#if os(macOS)
+import AppKit
+import Foundation
+import ImageIO
+import LosttyRemote
+
+enum TextureError: Error, Equatable {
+    case render(String)
+    case unreadableLogo(String)
+}
+
+/// Renders and caches 220×220 device-pixel tiles. Ghostty draws
+/// `background-image-fit = none` at one image pixel per device pixel.
+final class TextureStore {
+    static let tileSize = 220
+    static let logoSize = 57
+    /// Staggered logo placement within a tile (matches the spike's look).
+    static let logoOrigins = [CGPoint(x: 30, y: 30), CGPoint(x: 140, y: 135)]
+
+    let cacheDir: URL
+    /// In-memory renders for the popover's live thumbnails, keyed the same
+    /// as the on-disk cache. Side-effect-free w.r.t. the filesystem, so
+    /// dragging the color picker or flipping through textures doesn't write
+    /// a PNG per frame.
+    private let thumbnailCache = NSCache<NSString, CGImage>()
+
+    init(cacheDir: URL) {
+        self.cacheDir = cacheDir
+    }
+
+    /// The cache key and renderer for a skin's texture, or nil for `.none`.
+    private func plan(for skin: Skin) throws -> (key: String, render: () throws -> CGImage)? {
+        switch skin.texture {
+        case .none:
+            return nil
+        case .builtin(let texture):
+            let key = "b-\(texture.rawValue)-\(skin.accent.hex.dropFirst())"
+            return (key, { try Self.renderBuiltin(texture, accent: skin.accent) })
+        case .logo(let path):
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: path) else {
+                throw TextureError.unreadableLogo(path)
+            }
+            let mtime = Int((attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)
+            let key = "l-\(String(AutoSkin.fnv1a(path), radix: 16))-\(mtime)-\(skin.accent.hex.dropFirst())"
+            return (key, { try Self.renderLogoTile(path: path, accent: skin.accent) })
+        }
+    }
+
+    func tileURL(for skin: Skin) throws -> URL? {
+        guard let (key, render) = try plan(for: skin) else { return nil }
+        let url = cacheDir.appendingPathComponent("v1-\(key).png")
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        let image = try render()
+        try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        try Self.writePNG(image, to: url)
+        return url
+    }
+
+    /// Renders a skin's texture tile in memory only, for previews (e.g. the
+    /// popover's thumbnails) that must not write to the texture cache on
+    /// every color/texture change. Cached in memory so re-rendering the same
+    /// preview repeatedly (e.g. every view update) is cheap.
+    func thumbnailImage(for skin: Skin) throws -> CGImage? {
+        guard let (key, render) = try plan(for: skin) else { return nil }
+        let cacheKey = key as NSString
+        if let cached = thumbnailCache.object(forKey: cacheKey) { return cached }
+        let image = try render()
+        thumbnailCache.setObject(image, forKey: cacheKey)
+        return image
+    }
+
+    /// Deletes the oldest `v1-*.png` tiles beyond `keepingNewest` (by
+    /// modification date), so the texture cache doesn't grow without bound
+    /// as skins/accents change over time.
+    func prune(keepingNewest: Int = 200) {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(
+            at: cacheDir, includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]) else { return }
+        let tiles = files.filter { $0.lastPathComponent.hasPrefix("v1-") && $0.pathExtension == "png" }
+        guard tiles.count > keepingNewest else { return }
+        let dated = tiles.map { url -> (url: URL, date: Date) in
+            let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            return (url, date ?? .distantPast)
+        }
+        let newestFirst = dated.sorted { $0.date > $1.date }
+        for stale in newestFirst.dropFirst(keepingNewest) {
+            try? fm.removeItem(at: stale.url)
+        }
+    }
+
+    /// Deletes files in `dir` whose modification date is older than
+    /// `olderThan` seconds ago. Used to prune the overlay directory (one
+    /// small `.ghostty` file per live surface), which otherwise keeps a
+    /// stale entry for any pane whose app instance was force-quit rather
+    /// than closed normally.
+    static func pruneOldFiles(in dir: URL, olderThan seconds: TimeInterval, now: Date = Date()) {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]) else { return }
+        let cutoff = now.addingTimeInterval(-seconds)
+        for url in files {
+            let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            if (date ?? .distantPast) < cutoff { try? fm.removeItem(at: url) }
+        }
+    }
+
+    static func makeContext(width: Int, height: Int) throws -> CGContext {
+        guard let ctx = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw TextureError.render("could not create bitmap context")
+        }
+        return ctx
+    }
+
+    static func renderBuiltin(_ texture: BuiltinTexture, accent: RGB) throws -> CGImage {
+        guard let image = texture.tile(accent: SessionSkin.RGB(r: accent.r, g: accent.g, b: accent.b)) else {
+            throw TextureError.render("could not draw \(texture.rawValue)")
+        }
+        return image
+    }
+
+    static func renderLogoTile(path: String, accent: RGB) throws -> CGImage {
+        guard let logo = NSImage(contentsOfFile: path), logo.size.width > 0, logo.size.height > 0 else {
+            throw TextureError.unreadableLogo(path)
+        }
+        let n = logoSize
+        let logoCtx = try makeContext(width: n, height: n)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: logoCtx, flipped: false)
+        logo.draw(in: NSRect(x: 0, y: 0, width: n, height: n))
+        NSGraphicsContext.restoreGraphicsState()
+        guard let logoImage = logoCtx.makeImage() else { throw TextureError.render("logo render failed") }
+
+        let tinted = try tintedImage(mask: logoMask(logoImage), width: n, height: n, color: accent)
+        let tile = try makeContext(width: tileSize, height: tileSize)
+        for origin in logoOrigins {
+            tile.draw(tinted, in: CGRect(origin: origin, size: CGSize(width: n, height: n)))
+        }
+        guard let image = tile.makeImage() else { throw TextureError.render("tile render failed") }
+        return image
+    }
+
+    /// Row-major alpha mask (0–255) of the logo's shape. If the image has a
+    /// *dominant* opaque background — the image's most common pixel value has
+    /// alpha ≥ 230 and covers at least 40% of all pixels — the shape is the
+    /// pixels whose color differs from that background; otherwise (no color
+    /// clears the 40% bar, or the dominant color is transparent) the shape is
+    /// the alpha channel directly.
+    ///
+    /// The background is found by a majority vote over every pixel rather
+    /// than by sampling the top-left corner: a logo whose background has
+    /// rounded corners (e.g. `rect rx="7"`) has a *transparent* corner pixel
+    /// even though the bulk of the image is an opaque fill, which would
+    /// otherwise misdetect the background as transparent and let the alpha
+    /// channel (opaque for both fill and strokes) paint the whole shape solid.
+    /// The 40% dominance bar keeps a genuinely multi-colored, no-background
+    /// image (e.g. a photo-like logo with no single fill) from having some
+    /// arbitrary minority color picked as "the background". Ties in the vote
+    /// are broken deterministically: the higher pixel count wins, and if two
+    /// colors tie on count, the smaller packed RGBA value wins.
+    static func logoMask(_ image: CGImage) -> [UInt8] {
+        let width = image.width
+        let height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { buffer in
+            guard let ctx = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+
+        let totalPixels = width * height
+        var counts: [UInt32: Int] = [:]
+        for i in 0..<totalPixels {
+            let key = UInt32(pixels[i * 4]) << 24 | UInt32(pixels[i * 4 + 1]) << 16
+                | UInt32(pixels[i * 4 + 2]) << 8 | UInt32(pixels[i * 4 + 3])
+            counts[key, default: 0] += 1
+        }
+        // Deterministic winner: highest count; ties broken by the smaller packed key.
+        let winner = counts.reduce((key: UInt32(0), count: 0)) { best, entry in
+            entry.value > best.count || (entry.value == best.count && entry.key < best.key)
+                ? (entry.key, entry.value)
+                : best
+        }
+        let dominant = totalPixels > 0 && Double(winner.count) / Double(totalPixels) >= 0.4
+            && UInt8(winner.key & 0xff) >= 230
+        let background: [UInt8] = [
+            UInt8((winner.key >> 24) & 0xff), UInt8((winner.key >> 16) & 0xff),
+            UInt8((winner.key >> 8) & 0xff),
+        ]
+
+        var mask = [UInt8](repeating: 0, count: totalPixels)
+        for i in 0..<totalPixels {
+            let alpha = pixels[i * 4 + 3]
+            guard dominant else {
+                mask[i] = alpha
+                continue
+            }
+            let difference = (0..<3).map { abs(Int(pixels[i * 4 + $0]) - Int(background[$0])) }.max() ?? 0
+            let strength = min(1, Double(difference) / 255 / 0.35)
+            mask[i] = UInt8((strength * Double(alpha)).rounded())
+        }
+        return mask
+    }
+
+    private static func tintedImage(mask: [UInt8], width: Int, height: Int, color: RGB) throws -> CGImage {
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        for i in 0..<(width * height) {
+            let alpha = UInt16(mask[i])
+            pixels[i * 4] = UInt8(UInt16(color.r) * alpha / 255)
+            pixels[i * 4 + 1] = UInt8(UInt16(color.g) * alpha / 255)
+            pixels[i * 4 + 2] = UInt8(UInt16(color.b) * alpha / 255)
+            pixels[i * 4 + 3] = mask[i]
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let image = CGImage(
+                width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
+            throw TextureError.render("tint failed")
+        }
+        return image
+    }
+
+    private static func writePNG(_ image: CGImage, to url: URL) throws {
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else {
+            throw TextureError.render("could not create \(url.path)")
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else {
+            throw TextureError.render("could not write \(url.path)")
+        }
+    }
+}
+#endif

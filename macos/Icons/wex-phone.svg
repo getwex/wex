@@ -1,0 +1,5 @@
+<svg viewBox="0 0 1024 1024" width="1024" height="1024" xmlns="http://www.w3.org/2000/svg">
+<!-- Wex's iPhone icon: full bleed, iOS rounds the corners. -->
+<rect width="1024" height="1024" fill="#17151B"/>
+<g transform="translate(512,512) scale(21) translate(-22,-22)"><path d="M9.20 9.20L12.26 15.48L28.52 31.74L34.80 34.80L31.74 28.52L15.48 12.26Z" fill="#F4F1F6"/><path d="M9.20 34.80L15.48 31.74L31.74 15.48L34.80 9.20L28.52 12.26L12.26 28.52Z" fill="#F4F1F6"/></g>
+</svg>

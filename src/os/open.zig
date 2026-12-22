@@ -16,11 +16,23 @@ const log = std.log.scoped(.@"os-open");
 /// some portable way to open URLs. If you are implementing an
 /// apprt for Ghostty, you should consider doing something special-cased
 /// for your platform.
+///
+/// On macOS, untrusted kinds (`unknown`, `osc8`) return `error.UntrustedLink`
+/// because the apprt must check them first.
 pub fn open(
     alloc: Allocator,
     kind: apprt.action.OpenUrl.Kind,
     url: []const u8,
 ) !void {
+    // If an embedder declines an untrusted URL, refuse it rather than skip
+    // the apprt's safety checks by passing it to `open`.
+    if (comptime builtin.os.tag == .macos) {
+        switch (kind) {
+            .unknown, .osc8 => return error.UntrustedLink,
+            .text, .html => {},
+        }
+    }
+
     var exe: std.process.Child = switch (builtin.os.tag) {
         .linux, .freebsd => .init(
             &.{ "xdg-open", url },
@@ -35,7 +47,8 @@ pub fn open(
         .macos => .init(
             switch (kind) {
                 .text => &.{ "open", "-t", url },
-                .html, .unknown => &.{ "open", url },
+                .html => &.{ "open", url },
+                .unknown, .osc8 => unreachable,
             },
             alloc,
         ),
@@ -94,4 +107,11 @@ fn openThread(alloc: Allocator, exe_: std.process.Child) !void {
     // If we have any stderr output we log it. This makes it easier for
     // users to debug why some open commands may not work as expected.
     if (stderr.items.len > 0) log.warn("wait stderr={s}", .{stderr.items});
+}
+
+test "macOS untrusted links have no generic opener" {
+    if (comptime builtin.os.tag != .macos) return error.SkipZigTest;
+    const testing = std.testing;
+    try testing.expectError(error.UntrustedLink, open(testing.allocator, .osc8, "https://example.com"));
+    try testing.expectError(error.UntrustedLink, open(testing.allocator, .unknown, "https://example.com"));
 }

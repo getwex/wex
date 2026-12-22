@@ -3,17 +3,10 @@ import Cocoa
 
 extension UpdateDriver: SPUUpdaterDelegate {
     func feedURLString(for updater: SPUUpdater) -> String? {
-        guard let appDelegate = NSApplication.shared.delegate as? AppDelegate else {
-            return nil
-        }
-
-        // Sparkle supports a native concept of "channels" but it requires that
-        // you share a single appcast file. We don't want to do that so we
-        // do this instead.
-        switch appDelegate.ghostty.config.autoUpdateChannel {
-        case .tip: return "https://tip.files.ghostty.org/appcast.xml"
-        case .stable: return "https://release.files.ghostty.org/appcast.xml"
-        }
+        // Lostty's own feed, in release builds only (UpdateFeed). Never
+        // upstream Ghostty's: with no `SUFeedURL` in Lostty-Info.plist, nil
+        // leaves Sparkle with no feed at all.
+        UpdateFeed.current
     }
 
     /// Called when an update is scheduled to install silently,
@@ -24,10 +17,16 @@ extension UpdateDriver: SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
         viewModel.state = .installing(.init(
             isAutoUpdate: true,
-            retryTerminatingApplication: immediateInstallHandler,
+            // Lostty: installing now relaunches the app, so the quit keeps
+            // every session (LosttyRestart), as Restart to Update's does.
+            retryTerminatingApplication: {
+                MainActor.assumeIsolated { LosttyRestart.restart(reason: .sparkle) }
+                immediateInstallHandler()
+            },
             dismiss: { [weak viewModel] in
                 viewModel?.state = .idle
-            }
+            },
+            appcastItem: item
         ))
         return true
     }

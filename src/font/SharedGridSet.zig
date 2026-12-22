@@ -482,6 +482,7 @@ pub const DerivedConfig = struct {
     @"adjust-overline-thickness": ?Metrics.Modifier,
     @"adjust-cursor-thickness": ?Metrics.Modifier,
     @"adjust-cursor-height": ?Metrics.Modifier,
+    @"adjust-cursor-width": ?Metrics.Modifier,
     @"adjust-box-thickness": ?Metrics.Modifier,
     @"adjust-icon-height": ?Metrics.Modifier,
     @"freetype-load-flags": font.face.FreetypeLoadFlags,
@@ -522,6 +523,7 @@ pub const DerivedConfig = struct {
             .@"adjust-overline-thickness" = config.@"adjust-overline-thickness",
             .@"adjust-cursor-thickness" = config.@"adjust-cursor-thickness",
             .@"adjust-cursor-height" = config.@"adjust-cursor-height",
+            .@"adjust-cursor-width" = config.@"adjust-cursor-width",
             .@"adjust-box-thickness" = config.@"adjust-box-thickness",
             .@"adjust-icon-height" = config.@"adjust-icon-height",
             .@"freetype-load-flags" = if (font.face.FreetypeLoadFlags != void) config.@"freetype-load-flags" else {},
@@ -669,6 +671,7 @@ pub const Key = struct {
             if (config.@"adjust-overline-thickness") |m| try set.put(alloc, .overline_thickness, m);
             if (config.@"adjust-cursor-thickness") |m| try set.put(alloc, .cursor_thickness, m);
             if (config.@"adjust-cursor-height") |m| try set.put(alloc, .cursor_height, m);
+            if (config.@"adjust-cursor-width") |m| try set.put(alloc, .cursor_width, m);
             if (config.@"adjust-box-thickness") |m| try set.put(alloc, .box_thickness, m);
             if (config.@"adjust-icon-height") |m| try set.put(alloc, .icon_height, m);
             break :set set;

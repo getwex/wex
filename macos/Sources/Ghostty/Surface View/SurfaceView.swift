@@ -121,6 +121,11 @@ extension Ghostty {
                 }
 
 #if canImport(AppKit)
+                // Lostty Claude trace: a light ray around the pane while Claude works.
+                ClaudeTraceLayer(surfaceID: surfaceView.id).equatable().id(surfaceView.id)
+#endif
+
+#if canImport(AppKit)
                 // Readonly indicator badge
                 if surfaceView.readonly {
                     ReadonlyBadge {
@@ -145,7 +150,7 @@ extension Ghostty {
                             VStack(alignment: .leading) {
                                 Spacer()
 
-                                Text(verbatim: url)
+                                Text(verbatim: UntrustedURL(url).displayString)
                                     .padding(.init(top: padding, leading: padding, bottom: padding, trailing: padding))
                                     .background(
                                         UnevenRoundedRectangle(cornerRadii: .init(topLeading: cornerRadius))
@@ -161,7 +166,7 @@ extension Ghostty {
                             VStack(alignment: .leading) {
                                 Spacer()
 
-                                Text(verbatim: url)
+                                Text(verbatim: UntrustedURL(url).displayString)
                                     .padding(.init(top: padding, leading: padding, bottom: padding, trailing: padding))
                                     .background(
                                         UnevenRoundedRectangle(cornerRadii: .init(topTrailing: cornerRadius))
@@ -235,6 +240,17 @@ extension Ghostty {
                 }
 
                 #if canImport(AppKit)
+                // Lostty Claude trace: above the unfocused-split dimming, which it
+                // replaces while showing.
+                ClaudeReadyOverlay(surfaceID: surfaceView.id, cellSize: surfaceView.cellSize)
+                    .id(surfaceView.id)
+                GoldDropOverlay(surfaceID: surfaceView.id)
+                    .id(surfaceView.id)
+                OrcaQuietBadge(surfaceID: surfaceView.id)
+                AgentSplashOverlay(surfaceID: surfaceView.id, background: ghostty.config.backgroundColor)
+                SleepVeil(surfaceID: surfaceView.id, background: ghostty.config.backgroundColor)
+                if AgentCoordination.isOn { GuardBadgeOverlay(surfaceID: surfaceView.id) }
+
                 // Grab handle for dragging the window. We want this to appear at the very
                 // top Z-index os it isn't faded by the unfocused overlay.
                 //
@@ -249,7 +265,7 @@ extension Ghostty {
     struct SurfaceRendererUnhealthyView: View {
         var body: some View {
             HStack {
-                Image("AppIconImage")
+                Image("LosttyIconImage")
                     .resizable()
                     .scaledToFit()
                     .frame(width: 128, height: 128)
@@ -271,7 +287,7 @@ extension Ghostty {
     struct SurfaceErrorView: View {
         var body: some View {
             HStack {
-                Image("AppIconImage")
+                Image("LosttyIconImage")
                     .resizable()
                     .scaledToFit()
                     .frame(width: 128, height: 128)
@@ -638,6 +654,19 @@ extension Ghostty {
         #endif
     }
 
+    /// Lostty Mobile: a surface whose program runs elsewhere (the core's
+    /// remote backend, termio/Remote.zig). The core calls `write` on its IO
+    /// thread and `resize` during surface creation and on its IO thread;
+    /// both copy what they need and return at once.
+    protocol RemoteIO: AnyObject {
+        func write(_ bytes: UnsafeRawBufferPointer)
+        func resize(cols: UInt16, rows: UInt16, widthPx: UInt32, heightPx: UInt32)
+        /// The surface exists: start delivering bytes to it.
+        func attach(to surface: ghostty_surface_t)
+        /// The view is going away: stop calling into the surface.
+        func detach()
+    }
+
     /// The configuration for a surface. For any configuration not set, defaults will be chosen from
     /// libghostty, usually from the Ghostty configuration.
     struct SurfaceConfiguration {
@@ -661,6 +690,9 @@ extension Ghostty {
 
         /// Context for surface creation
         var context: ghostty_surface_context_e = GHOSTTY_SURFACE_CONTEXT_WINDOW
+
+        /// Lostty Mobile: set for a remote surface (see `RemoteIO`).
+        var remoteIO: RemoteIO?
 
         init() {}
 
@@ -719,6 +751,24 @@ extension Ghostty {
 
             // Set context
             config.context = context
+
+            // Lostty Mobile: a remote surface's bytes come from `remoteIO`.
+            if let remoteIO {
+                config.io_mode = GHOSTTY_SURFACE_IO_REMOTE
+                config.io_userdata = Unmanaged.passUnretained(remoteIO as AnyObject).toOpaque()
+                config.io_write = { userdata, bytes, len in
+                    guard let userdata, let bytes,
+                          let io = Unmanaged<AnyObject>.fromOpaque(userdata).takeUnretainedValue() as? RemoteIO
+                    else { return }
+                    io.write(UnsafeRawBufferPointer(start: bytes, count: len))
+                }
+                config.io_resize = { userdata, cols, rows, width, height in
+                    guard let userdata,
+                          let io = Unmanaged<AnyObject>.fromOpaque(userdata).takeUnretainedValue() as? RemoteIO
+                    else { return }
+                    io.resize(cols: cols, rows: rows, widthPx: width, heightPx: height)
+                }
+            }
 
             // Use withCString to ensure strings remain valid for the duration of the closure
             return try workingDirectory.withCString { cWorkingDir in

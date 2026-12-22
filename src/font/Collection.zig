@@ -1237,6 +1237,7 @@ test "metrics" {
         .overline_thickness = 1,
         .box_thickness = 1,
         .cursor_height = 17,
+        .cursor_width = 8, // Lostty: the block cursor's width (Metrics.cursor_width).
         .icon_height = 16.784,
         .icon_height_single = 12.24,
         .face_width = 8.0,
@@ -1258,6 +1259,7 @@ test "metrics" {
         .overline_thickness = 2,
         .box_thickness = 2,
         .cursor_height = 34,
+        .cursor_width = 16, // Lostty: the block cursor's width (Metrics.cursor_width).
         .icon_height = 33.568,
         .icon_height_single = 24.48,
         .face_width = 16.0,

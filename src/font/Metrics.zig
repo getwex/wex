@@ -36,6 +36,10 @@ cursor_thickness: u32 = 1,
 /// The height in pixels of the cursor sprite.
 cursor_height: u32,
 
+/// Lostty: the width in pixels of the block cursor sprites, under the
+/// cell's own width. Zero is the cell's width.
+cursor_width: u32 = 0,
+
 /// The constraint height for nerd fonts icons.
 icon_height: f64,
 
@@ -52,6 +56,11 @@ face_height: f64,
 /// of the face's bounding box, based on the rounded and
 /// potentially adjusted cell height.
 face_y: f64,
+
+/// Lostty: whether `adjust-cursor-height` is set. Without it the block
+/// cursors fill the cell, `adjust-cell-height` and all, as upstream's do.
+/// Last: `Key` takes the number fields before it.
+cursor_height_set: bool = false,
 
 /// Minimum acceptable values for some fields to prevent modifiers
 /// from being able to, for example, cause 0-thickness underlines.
@@ -318,6 +327,7 @@ pub fn calc(face: FaceMetrics) Metrics {
         .overline_thickness = @intFromFloat(underline_thickness),
         .box_thickness = @intFromFloat(underline_thickness),
         .cursor_height = @intFromFloat(cell_height),
+        .cursor_width = @intFromFloat(cell_width),
         .icon_height = icon_height,
         .icon_height_single = icon_height_single,
         .face_width = face_width,
@@ -350,6 +360,14 @@ pub fn apply(self: *Metrics, mods: ModifierSet) void {
 
                 // Set the new value
                 @field(self, @tagName(tag)) = new;
+
+                // Lostty: the cursor keeps what `adjust-cursor-width` takes
+                // off the cell, so with none it still fills the cell.
+                if (comptime tag == .cell_width) {
+                    const new_f64: f64 = @floatFromInt(new);
+                    const original_f64: f64 = @floatFromInt(original);
+                    addFloatToInt(&self.cursor_width, new_f64 - original_f64);
+                }
 
                 // For cell height, we have to also modify some positions
                 // that are absolute from the top of the cell. The main goal
@@ -411,8 +429,18 @@ pub fn apply(self: *Metrics, mods: ModifierSet) void {
         }
     }
 
+    if (mods.contains(.cursor_height)) self.cursor_height_set = true;
+
     // Prevent modifiers from pushing metrics out of their allowable range.
     self.clamp();
+}
+
+/// Lostty: the block cursors' height in a cell `height` tall: the whole
+/// cell unless `adjust-cursor-height` is set, then `cursor_height`, at
+/// most the cell's.
+pub fn blockCursorHeight(self: Metrics, height: u32) u32 {
+    if (!self.cursor_height_set) return height;
+    return @max(1, @min(self.cursor_height, height));
 }
 
 /// Helper function for adding an f64 to a u32.
@@ -625,6 +653,71 @@ fn init() Metrics {
         .face_height = 0.0,
         .face_y = 0.0,
     };
+}
+
+test "Metrics: adjust-cell-width alone keeps the cursor the cell's width" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+
+    var set: ModifierSet = .{};
+    defer set.deinit(alloc);
+    try set.put(alloc, .cell_width, .{ .absolute = 2 });
+
+    var m: Metrics = init();
+    m.cell_width = 16;
+    m.cursor_width = 16;
+    m.apply(set);
+    try testing.expectEqual(@as(u32, 18), m.cell_width);
+    try testing.expectEqual(m.cell_width, m.cursor_width);
+}
+
+test "Metrics: adjust-cursor-width takes 12.5% off a 16px cell" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+
+    var set: ModifierSet = .{};
+    defer set.deinit(alloc);
+    try set.put(alloc, .cursor_width, try Modifier.parse("-12.5%"));
+
+    var m: Metrics = init();
+    m.cell_width = 16;
+    m.cursor_width = 16;
+    m.apply(set);
+    try testing.expectEqual(@as(u32, 16), m.cell_width);
+    try testing.expectEqual(@as(u32, 14), m.cursor_width);
+}
+
+test "Metrics: adjust-cell-height alone keeps the cursor the whole cell" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+
+    var set: ModifierSet = .{};
+    defer set.deinit(alloc);
+    try set.put(alloc, .cell_height, try Modifier.parse("30%"));
+
+    var m: Metrics = init();
+    m.cell_height = 34;
+    m.cursor_height = 34;
+    m.apply(set);
+    try testing.expectEqual(@as(u32, 44), m.cell_height);
+    try testing.expectEqual(@as(u32, 44), m.blockCursorHeight(m.cell_height));
+}
+
+test "Metrics: adjust-cursor-height sets the cursor under a taller cell" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+
+    var set: ModifierSet = .{};
+    defer set.deinit(alloc);
+    try set.put(alloc, .cell_height, try Modifier.parse("17%"));
+    try set.put(alloc, .cursor_height, try Modifier.parse("-18%"));
+
+    var m: Metrics = init();
+    m.cell_height = 34;
+    m.cursor_height = 34;
+    m.apply(set);
+    try testing.expectEqual(@as(u32, 40), m.cell_height);
+    try testing.expectEqual(@as(u32, 28), m.blockCursorHeight(m.cell_height));
 }
 
 test "Metrics: apply modifiers" {

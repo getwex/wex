@@ -24,6 +24,13 @@ class TerminalWindow: NSWindow {
     /// Update notification UI in titlebar
     private let updateAccessory = NSTitlebarAccessoryViewController()
 
+    /// Lostty: the focused pane's repo and branch, at the titlebar's right
+    private let projectAccessory = NSTitlebarAccessoryViewController()
+
+    /// Lostty: the extensions sidebar's state (its Skins icon replaces the
+    /// old title bar skin chip).
+    let extensionSidebarModel = ExtensionSidebarModel()
+
     /// Visual indicator that mirrors the selected tab color.
     private lazy var tabColorIndicator: NSHostingView<TabColorIndicatorView> = {
         let view = NSHostingView(rootView: TabColorIndicatorView(tabColor: tabColor))
@@ -133,6 +140,13 @@ class TerminalWindow: NSWindow {
         // Create our reset zoom titlebar accessory. We have to have a title
         // to do this or AppKit triggers an assertion.
         if styleMask.contains(.titled) {
+            // Lostty: added first, so it sits furthest right.
+            projectAccessory.layoutAttribute = .right
+            projectAccessory.view = NSHostingView(rootView: ProjectAccessoryView(
+                viewModel: viewModel, model: extensionSidebarModel))
+            addTitlebarAccessoryViewController(projectAccessory)
+            projectAccessory.view.translatesAutoresizingMaskIntoConstraints = false
+
             resetZoomAccessory.layoutAttribute = .right
             resetZoomAccessory.view = NSHostingView(rootView: ResetZoomAccessoryView(
                 viewModel: viewModel,
@@ -660,6 +674,19 @@ extension TerminalWindow {
         }
     }
 
+    /// Lostty: the project pill, hugging the titlebar's top and right edge
+    /// as the update pill does.
+    struct ProjectAccessoryView: View {
+        @ObservedObject var viewModel: ViewModel
+        @ObservedObject var model: ExtensionSidebarModel
+
+        var body: some View {
+            ProjectPill(model: model)
+                .padding(.top, viewModel.accessoryTopPadding)
+                .padding(.trailing, viewModel.accessoryTopPadding + 4)
+        }
+    }
+
     /// A pill-shaped button that displays update status and provides access to update actions.
     struct UpdateAccessoryView: View {
         @ObservedObject var viewModel: ViewModel
@@ -698,11 +725,11 @@ private struct TabColorIndicatorView: View {
 // MARK: - Tab Context Menu
 
 extension TerminalWindow {
-    private static let closeTabsOnRightMenuItemIdentifier = NSUserInterfaceItemIdentifier("com.mitchellh.ghostty.closeTabsOnTheRightMenuItem")
-    private static let changeTitleMenuItemIdentifier = NSUserInterfaceItemIdentifier("com.mitchellh.ghostty.changeTitleMenuItem")
-    private static let tabColorSeparatorIdentifier = NSUserInterfaceItemIdentifier("com.mitchellh.ghostty.tabColorSeparator")
+    private static let closeTabsOnRightMenuItemIdentifier = NSUserInterfaceItemIdentifier("com.lawliang.lostty.closeTabsOnTheRightMenuItem")
+    private static let changeTitleMenuItemIdentifier = NSUserInterfaceItemIdentifier("com.lawliang.lostty.changeTitleMenuItem")
+    private static let tabColorSeparatorIdentifier = NSUserInterfaceItemIdentifier("com.lawliang.lostty.tabColorSeparator")
 
-    private static let tabColorPaletteIdentifier = NSUserInterfaceItemIdentifier("com.mitchellh.ghostty.tabColorPalette")
+    private static let tabColorPaletteIdentifier = NSUserInterfaceItemIdentifier("com.lawliang.lostty.tabColorPalette")
 
     func configureTabContextMenuIfNeeded(_ menu: NSMenu) {
         guard isTabContextMenu(menu) else { return }
@@ -820,7 +847,7 @@ extension TerminalWindow: TabTitleEditorDelegate {
         for targetWindow: NSWindow
     ) {
         guard let targetController = targetWindow.windowController as? BaseTerminalController else { return }
-        targetController.titleOverride = editedTitle.isEmpty ? nil : editedTitle
+        targetController.renameTab(to: editedTitle.isEmpty ? nil : editedTitle)
     }
 
     func tabTitleEditor(

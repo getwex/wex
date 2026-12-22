@@ -117,6 +117,10 @@ pub const Layout = struct {
             ) catch return error.SyntaxError;
         } else return error.SyntaxError;
 
+        // tmux never produces zero-sized nodes, and a terminal can't
+        // have zero rows or columns, so reject them here.
+        if (width == 0 or height == 0) return error.SyntaxError;
+
         // Find X
         const x: usize = if (std.mem.indexOfScalar(
             u8,
@@ -440,6 +444,39 @@ test "syntax error missing height" {
     defer arena.deinit();
 
     try testing.expectError(error.SyntaxError, Layout.parse(arena.allocator(), "80x,0,0,1"));
+}
+
+test "syntax error zero width" {
+    var arena: ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+
+    try testing.expectError(error.SyntaxError, Layout.parse(arena.allocator(), "0x24,0,0,1"));
+}
+
+test "syntax error zero height" {
+    var arena: ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+
+    try testing.expectError(error.SyntaxError, Layout.parse(arena.allocator(), "80x0,0,0,1"));
+}
+
+test "syntax error zero size child in split" {
+    var arena: ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+
+    try testing.expectError(error.SyntaxError, Layout.parse(arena.allocator(), "80x24,0,0{40x24,0,0,1,0x24,40,0,2}"));
+    try testing.expectError(error.SyntaxError, Layout.parse(arena.allocator(), "80x24,0,0[80x12,0,0,1,80x0,0,13,2]"));
+}
+
+test "parseWithChecksum zero size with valid checksum" {
+    var arena: ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+
+    // Sanity check that the checksum is valid so we're testing the
+    // size validation and not the checksum validation.
+    const str = "83x44,0,0[83x22,0,0,0,0x21,0,23,2]";
+    try testing.expectEqualStrings("52aa", &Checksum.calculate(str).asString());
+    try testing.expectError(error.SyntaxError, Layout.parseWithChecksum(arena.allocator(), "52aa," ++ str));
 }
 
 test "syntax error missing x" {

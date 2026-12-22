@@ -620,32 +620,45 @@ pub fn init(
     // This separate block ({}) is important because our errdefers must
     // be scoped here to be valid.
     {
-        var env = rt_surface.defaultTermioEnv() catch |err| env: {
-            // If an error occurs, we don't want to block surface startup.
-            log.warn("error getting env map for surface err={}", .{err});
-            break :env internal_os.getEnvMap(alloc) catch
-                std.process.EnvMap.init(alloc);
+        // Lostty Mobile: a surface whose program runs elsewhere gets the
+        // remote backend (termio/Remote.zig) instead of a local process.
+        const remote_io: ?termio.Remote.Config = if (comptime @hasDecl(
+            apprt.runtime.Surface,
+            "termioRemote",
+        )) rt_surface.termioRemote() else null;
+
+        var backend: termio.Backend = if (remote_io) |r| .{
+            .remote = try termio.Remote.init(r),
+        } else .{
+            .exec = exec: {
+                var env = rt_surface.defaultTermioEnv() catch |err| env: {
+                    // If an error occurs, we don't want to block surface startup.
+                    log.warn("error getting env map for surface err={}", .{err});
+                    break :env internal_os.getEnvMap(alloc) catch
+                        std.process.EnvMap.init(alloc);
+                };
+                errdefer env.deinit();
+
+                // don't leak GHOSTTY_LOG to any subprocesses
+                env.remove("GHOSTTY_LOG");
+
+                // Initialize our IO backend
+                break :exec try termio.Exec.init(alloc, .{
+                    .command = command,
+                    .env = env,
+                    .env_override = config.env,
+                    .shell_integration = config.@"shell-integration",
+                    .shell_integration_features = config.@"shell-integration-features",
+                    .cursor_blink = config.@"cursor-style-blink",
+                    .working_directory = if (config.@"working-directory") |wd| wd.value() else null,
+                    .resources_dir = global_state.resources_dir.host(),
+                    .term = config.term,
+                    .rt_pre_exec_info = .init(config),
+                    .rt_post_fork_info = .init(config),
+                });
+            },
         };
-        errdefer env.deinit();
-
-        // don't leak GHOSTTY_LOG to any subprocesses
-        env.remove("GHOSTTY_LOG");
-
-        // Initialize our IO backend
-        var io_exec = try termio.Exec.init(alloc, .{
-            .command = command,
-            .env = env,
-            .env_override = config.env,
-            .shell_integration = config.@"shell-integration",
-            .shell_integration_features = config.@"shell-integration-features",
-            .cursor_blink = config.@"cursor-style-blink",
-            .working_directory = if (config.@"working-directory") |wd| wd.value() else null,
-            .resources_dir = global_state.resources_dir.host(),
-            .term = config.term,
-            .rt_pre_exec_info = .init(config),
-            .rt_post_fork_info = .init(config),
-        });
-        errdefer io_exec.deinit();
+        errdefer backend.deinit();
 
         // Initialize our IO mailbox
         var io_mailbox = try termio.Mailbox.initSPSC(alloc);
@@ -655,7 +668,7 @@ pub fn init(
             .size = size,
             .full_config = config,
             .config = try termio.Termio.DerivedConfig.init(alloc, config),
-            .backend = .{ .exec = io_exec },
+            .backend = backend,
             .mailbox = io_mailbox,
             .renderer_state = &self.renderer_state,
             .renderer_wakeup = render_thread.wakeup,
@@ -1057,6 +1070,13 @@ pub fn handleMessage(self: *Surface, msg: Message) !void {
             );
         },
 
+        .user_var => |w| {
+            defer w.deinit();
+            self.userVar(w.slice()) catch |err| {
+                log.warn("error handling user var err={}", .{err});
+            };
+        },
+
         .close => self.close(),
 
         .child_exited => |v| self.childExited(v),
@@ -1291,6 +1311,8 @@ fn childExitedAbnormally(
     // Build up our command for the error message
     const command = try std.mem.join(alloc, " ", switch (self.io.backend) {
         .exec => |*exec| exec.subprocess.args,
+        // Lostty Mobile: no local command to show.
+        .remote => &[_][:0]const u8{"remote session"},
     });
     const runtime_str = try std.fmt.allocPrint(alloc, "{d} ms", .{info.runtime_ms});
 
@@ -1320,7 +1342,7 @@ fn childExitedAbnormally(
     // Output our error message
     try t.setAttribute(.{ .@"8_fg" = .bright_red });
     try t.setAttribute(.{ .bold = {} });
-    try t.printString("Ghostty failed to launch the requested command:");
+    try t.printString("Wex failed to launch the requested command:");
     try t.setAttribute(.{ .unset = {} });
 
     t.carriageReturn();
@@ -3432,7 +3454,7 @@ pub fn scrollCallback(
         // We scroll by the number of rows in the offset and save the remainder
         const amount = poff / cell_size;
         assert(@abs(amount) >= 1);
-        self.mouse.pending_scroll_y = poff - (amount * cell_size);
+        self.mouse.pending_scroll_y = poff - (@trunc(amount) * cell_size);
 
         // Round towards zero.
         const delta: isize = @intFromFloat(@trunc(amount));
@@ -3457,7 +3479,7 @@ pub fn scrollCallback(
 
         const amount = poff / cell_size;
         assert(@abs(amount) >= 1);
-        self.mouse.pending_scroll_x = poff - (amount * cell_size);
+        self.mouse.pending_scroll_x = poff - (@trunc(amount) * cell_size);
         const delta: isize = @intFromFloat(@trunc(amount));
         assert(@abs(delta) >= 1);
         break :x .{ .delta = delta };
@@ -4518,7 +4540,7 @@ fn processLinks(self: *Surface, pos: apprt.CursorPos) !bool {
                 log.warn("failed to get URI for OSC8 hyperlink", .{});
                 return false;
             };
-            try self.openUrl(.{ .kind = .unknown, .url = uri });
+            try self.openUrl(.{ .kind = .osc8, .url = uri });
         },
     }
 
@@ -6506,6 +6528,82 @@ fn testMouseSelectionIsNull(
             size,
         ),
     );
+}
+
+/// Largest decoded SetUserVar value we forward to the apprt.
+pub const max_user_var_len = 4096;
+
+const DecodedUserVar = struct {
+    /// Backing allocation: name, NUL, value, NUL. Free with the same allocator.
+    buf: []u8,
+    name: [:0]const u8,
+    value: [:0]const u8,
+};
+
+/// Split "name=base64" and decode the value. Returns null for malformed
+/// input or a value larger than max_user_var_len.
+fn decodeUserVar(alloc: Allocator, raw: []const u8) !?DecodedUserVar {
+    const eq = std.mem.indexOfScalar(u8, raw, '=') orelse return null;
+    const name = raw[0..eq];
+    if (name.len == 0) return null;
+    const encoded = raw[eq + 1 ..];
+
+    const decoder = std.base64.standard.Decoder;
+    const size = decoder.calcSizeForSlice(encoded) catch return null;
+    if (size > max_user_var_len) return null;
+
+    const buf = try alloc.alloc(u8, name.len + 1 + size + 1);
+    @memcpy(buf[0..name.len], name);
+    buf[name.len] = 0;
+    decoder.decode(buf[name.len + 1 .. name.len + 1 + size], encoded) catch {
+        alloc.free(buf);
+        return null;
+    };
+    buf[buf.len - 1] = 0;
+    return .{
+        .buf = buf,
+        .name = buf[0..name.len :0],
+        .value = buf[name.len + 1 .. buf.len - 1 :0],
+    };
+}
+
+fn userVar(self: *Surface, raw: []const u8) !void {
+    const decoded = (try decodeUserVar(self.alloc, raw)) orelse {
+        log.debug("ignoring malformed or oversized user var", .{});
+        return;
+    };
+    defer self.alloc.free(decoded.buf);
+    _ = try self.rt_app.performAction(
+        .{ .surface = self },
+        .set_user_var,
+        .{ .name = decoded.name, .value = decoded.value },
+    );
+}
+
+test "decodeUserVar" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+
+    const d = (try decodeUserVar(alloc, "GHOSTTY_SKIN=eyJ2IjoxfQ==")).?;
+    defer alloc.free(d.buf);
+    try testing.expectEqualStrings("GHOSTTY_SKIN", d.name);
+    try testing.expectEqualStrings("{\"v\":1}", d.value);
+
+    try testing.expect((try decodeUserVar(alloc, "noequals")) == null);
+    try testing.expect((try decodeUserVar(alloc, "=eyJ2IjoxfQ==")) == null);
+    try testing.expect((try decodeUserVar(alloc, "X=not base64!")) == null);
+
+    // Over the cap: 4097 decoded bytes.
+    const big = try alloc.alloc(u8, 4097);
+    defer alloc.free(big);
+    @memset(big, 'a');
+    const enc = std.base64.standard.Encoder;
+    const b64 = try alloc.alloc(u8, enc.calcSize(big.len));
+    defer alloc.free(b64);
+    _ = enc.encode(b64, big);
+    const raw = try std.fmt.allocPrint(alloc, "X={s}", .{b64});
+    defer alloc.free(raw);
+    try testing.expect((try decodeUserVar(alloc, raw)) == null);
 }
 
 test "Surface: selection logic" {

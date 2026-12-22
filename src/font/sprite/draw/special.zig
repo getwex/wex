@@ -287,14 +287,31 @@ pub fn cursor_rect(
     metrics: font.Metrics,
 ) !void {
     _ = cp;
-    _ = metrics;
 
+    // Lostty: `adjust-cursor-height` sets the height, centered in the cell,
+    // and `adjust-cursor-width` the width, to the cell's right.
+    const h = cursorHeight(height, metrics);
+    const w = cursorWidth(width, metrics);
     canvas.rect(.{
-        .x = 0,
-        .y = 0,
-        .width = @intCast(width),
-        .height = @intCast(height),
+        .x = @intCast(width - w),
+        .y = @intCast((height - h) / 2),
+        .width = @intCast(w),
+        .height = @intCast(h),
     }, .on);
+}
+
+/// Lostty: the cursor's height: the cell's unless `adjust-cursor-height`
+/// is set (Metrics.blockCursorHeight).
+fn cursorHeight(height: u32, metrics: font.Metrics) u32 {
+    return metrics.blockCursorHeight(height);
+}
+
+/// Lostty: the cursor's width, `width` less what `adjust-cursor-width`
+/// takes off a cell (`metrics.cursor_width`; zero takes nothing), so a
+/// wide character's cursor loses as much.
+fn cursorWidth(width: u32, metrics: font.Metrics) u32 {
+    if (metrics.cursor_width == 0) return width;
+    return @max(1, width -| (metrics.cell_width -| metrics.cursor_width));
 }
 
 pub fn cursor_hollow_rect(
@@ -306,19 +323,26 @@ pub fn cursor_hollow_rect(
 ) !void {
     _ = cp;
 
+    // Lostty: `adjust-cursor-height` sets the height, centered in the cell,
+    // and `adjust-cursor-width` the width, to the cell's right.
+    const h = cursorHeight(height, metrics);
+    const top = (height - h) / 2;
+    const w = cursorWidth(width, metrics);
+    const left = width - w;
+
     // We fill the entire rect and then hollow out the inside, this isn't very
     // efficient but it doesn't need to be and it's the easiest way to write it.
     canvas.rect(.{
-        .x = 0,
-        .y = 0,
-        .width = @intCast(width),
-        .height = @intCast(height),
+        .x = @intCast(left),
+        .y = @intCast(top),
+        .width = @intCast(w),
+        .height = @intCast(h),
     }, .on);
     canvas.rect(.{
-        .x = @intCast(metrics.cursor_thickness),
-        .y = @intCast(metrics.cursor_thickness),
-        .width = @intCast(width -| metrics.cursor_thickness * 2),
-        .height = @intCast(height -| metrics.cursor_thickness * 2),
+        .x = @intCast(left + metrics.cursor_thickness),
+        .y = @intCast(top + metrics.cursor_thickness),
+        .width = @intCast(w -| metrics.cursor_thickness * 2),
+        .height = @intCast(h -| metrics.cursor_thickness * 2),
     }, .off);
 }
 

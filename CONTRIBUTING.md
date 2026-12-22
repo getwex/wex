@@ -1,200 +1,185 @@
-# Contributing to Ghostty
+# Contributing to Wex
 
-This document describes the process of contributing to Ghostty. It is intended
-for anyone considering opening an **issue**, **discussion** or **pull request**.
-For people who are interested in developing Ghostty and technical details behind
-it, please check out our ["Developing Ghostty"](HACKING.md) document as well.
+A short reproduction, a clearer setup step or a focused fix all help.
 
-> [!NOTE]
->
-> I'm sorry for the wall of text. I'm not trying to be difficult and I do
-> appreciate your contributions. Ghostty is a personal project for me that
-> I maintain in my free time. If you're expecting me to dedicate my personal
-> time to fixing bugs, maintaining features, and reviewing code, I do kindly
-> ask you spend a few minutes reading this document. Thank you. ❤️
+## Report a problem or suggest a change
 
-## The Critical Rule
+Check [Support](SUPPORT.md) and search [open and closed issues](https://github.com/getwex/wex/issues?q=is%3Aissue). If you find a match, add any new steps or version details there. Otherwise [choose a form](https://github.com/getwex/wex/issues/new/choose). For a feature, describe one task and where you get stuck.
 
-**The most important rule: you must understand your code.** If you can't
-explain what your changes do and how they interact with the greater system
-without the aid of AI tools, do not contribute to this project.
+For text rendering or input bugs, mention whether the same example fails in unmodified [Ghostty](https://github.com/ghostty-org/ghostty). [Report security problems privately](SECURITY.md).
 
-Using AI to write code is fine. You can gain understanding by interrogating an
-agent with access to the codebase until you grasp all edge cases and effects
-of your changes. What's not fine is submitting agent-generated slop without
-that understanding. Be sure to read the [AI Usage Policy](AI_POLICY.md).
+## Send a change
 
-## AI Usage
+Discuss large changes first so the maintainer can confirm the scope. Fork the repository, branch from main and keep each pull request to one change. Explain how to see the difference, include [relevant test results](#test) and crop any UI captures to remove private data. Follow the [code of conduct](CODE_OF_CONDUCT.md).
 
-The Ghostty project has strict rules for AI usage. Please see
-the [AI Usage Policy](AI_POLICY.md). **This is very important.**
+## Develop Wex
 
-## First-Time Contributors
+How to build, test and debug Wex.
 
-We use a vouch system for first-time contributors:
+### Build from source
 
-1. Open a
-   [discussion in the "Vouch Request"](https://github.com/ghostty-org/ghostty/discussions/new?category=vouch-request)
-   category describing what you want to change and why. Follow the template.
-2. Keep it concise
-3. Write in your own voice, don't have an AI write this
-4. A maintainer will comment `!vouch` if approved
-5. Once approved, you can submit PRs
+To build Wex from this repo instead of downloading it:
 
-If you aren't vouched, any pull requests you open will be
-automatically closed. This system exists because open source works
-on a system of trust, and AI has unfortunately made it so we can no
-longer trust-by-default because it makes it too trivial to generate
-plausible-looking but actually low-quality contributions.
+```sh
+git clone https://github.com/getwex/wex.git
+cd wex
+macos/setup.sh
+```
 
-## Contributors Prior to the Vouch System
+`setup.sh` installs the prerequisites below (except Nushell, which only `macos/build.nu` needs), then builds Wex into `/Applications`. A copy built this way never checks for updates. To update it, `git pull`, run `macos/install.sh --stable` (plain `macos/install.sh` builds Wex Beta; see [Stable and beta](#stable-and-beta)), then choose **Restart to Update** in Wex's menu bar. Don't Quit Wex to update: quitting ends every terminal session.
 
-If you contributed to Ghostty prior to the introduction
-of the vouch system and wish to continue contributing, you were not
-automatically added to the [list of vouched users](.github/VOUCHED.td). You will need to follow the same
-process as a first-time contributor to be vouched.
+### Prerequisites
 
-## Denouncement System
+- macOS with **Xcode 26** (macOS 26 SDK and iOS SDK). You can run Xcode 26
+  on macOS 15.
+- The Metal Toolchain: `xcodebuild -downloadComponent MetalToolchain`
+- **Zig 0.15.2** and **Nushell**: `brew install zig@0.15 nushell`. Homebrew
+  doesn't link `zig@0.15`, so put it on your `PATH`:
+  `export PATH="$(brew --prefix zig@0.15)/bin:$PATH"`
+- tmux, for the phone features: `brew install tmux`
 
-If you repeatedly break the rules of this document or repeatedly
-submit low quality work, you will be **denounced.** This adds your
-username to a public list of bad actors who have wasted our time. All
-future interactions on this project will be automatically closed by
-bots.
+If the build picks up the wrong Xcode:
 
-The denouncement list is public, so other projects who trust our
-maintainer judgement can also block you automatically.
+```sh
+sudo xcode-select --switch /Applications/Xcode.app
+```
 
-## Quick Guide
+### Build
 
-### I'd like to contribute
+Wex has two halves: the terminal engine (Zig, in `src/`), built into
+`macos/GhosttyKit.xcframework`, and the apps (Swift, in `macos/`).
 
-[All issues are actionable](#issues-are-actionable). Pick one and start
-working on it. Thank you. If you need help or guidance, comment on the issue.
-Issues that are extra friendly to new contributors are tagged with
-["contributor friendly"].
+1. Build the engine. Do this first, and again whenever code outside
+   `macos/` changes:
 
-["contributor friendly"]: https://github.com/ghostty-org/ghostty/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22contributor%20friendly%22
+   ```sh
+   macos/engine.sh
+   ```
 
-### I'd like to translate Ghostty to my language
+2. Build the Mac app with `macos/build.nu`, not `zig build`:
 
-We have written a [Translator's Guide](po/README_TRANSLATORS.md) for
-everyone interested in contributing translations to Ghostty.
-Translations usually do not need to go through the process of issue triage
-and you can submit pull requests directly, although please make sure that
-our [Style Guide](po/README_TRANSLATORS.md#style-guide) is followed before
-submission.
+   ```sh
+   macos/build.nu                              # Debug build of the Lostty scheme
+   macos/build.nu --configuration Release
+   macos/build.nu --action clean
+   ```
 
-### I have a bug! / Something isn't working
+   Flags: `--scheme` (`Lostty`, `Lostty-iOS`, `DockTilePlugin`),
+   `--configuration` (`Debug`, `Release`, `ReleaseLocal`) and `--action`
+   (any `xcodebuild` action). The app lands in
+   `macos/build/<configuration>/Wex.app`.
 
-First, search the issue tracker and discussions for similar issues. Tip: also
-search for [closed issues] and [discussions] — your issue might have already
-been fixed!
+3. Build the iPhone app in Xcode: open `macos/Lostty.xcodeproj`, pick the
+   `Lostty-iOS` scheme and a simulator or your phone, and run.
 
-> [!NOTE]
->
-> If there is an _open_ issue or discussion that matches your problem,
-> **please do not comment on it unless you have valuable insight to add**.
->
-> GitHub has a very _noisy_ set of default notification settings which
-> sends an email to _every participant_ in an issue/discussion every time
-> someone adds a comment. Instead, use the handy upvote button for discussions,
-> and/or emoji reactions on both discussions and issues, which are a visible
-> yet non-disruptive way to show your support.
+To build a release copy and install it as `/Applications/Wex.app`:
 
-If your issue hasn't been reported already, open an ["Issue Triage"] discussion
-and make sure to fill in the template **completely**. They are vital for
-maintainers to figure out important details about your setup.
+```sh
+macos/install.sh --stable   # Wex, as people download it
+macos/install.sh            # Wex Beta (see Stable and beta)
+```
 
-> [!WARNING]
->
-> A _very_ common mistake is to file a bug report either as a Q&A or a Feature
-> Request. **Please don't do this.** Otherwise, maintainers would have to ask
-> for your system information again manually, and sometimes they will even ask
-> you to create a new discussion because of how few detailed information is
-> required for other discussion types compared to Issue Triage.
->
-> Because of this, please make sure that you _only_ use the "Issue Triage"
-> category for reporting bugs — thank you!
+### Test
 
-[closed issues]: https://github.com/ghostty-org/ghostty/issues?q=is%3Aissue%20state%3Aclosed
-[discussions]: https://github.com/ghostty-org/ghostty/discussions?discussions_q=is%3Aclosed
-["Issue Triage"]: https://github.com/ghostty-org/ghostty/discussions/new?category=issue-triage
+| What                    | Command                               |
+| ----------------------- | ------------------------------------- |
+| Zig (engine and CLI)    | `zig build test -Dtest-filter=<name>` |
+| Mac app (`LosttyTests`) | `macos/build.nu --action test`        |
+| One Mac test suite      | `macos/skins-test.sh <SuiteName>`     |
+| Phone's shared package  | `cd macos/LosttyRemote && swift test` |
 
-### I have an idea for a feature
+The full Zig suite is slow, so prefer `-Dtest-filter`. Add
+`-Demit-macos-app=false` to skip building the app bundle.
+`macos/skins-test.sh` writes its full log to `macos/build/last-test.log`.
 
-Like bug reports, first search through both issues and discussions and try to
-find if your feature has already been requested. Otherwise, open a discussion
-in the ["Feature Requests, Ideas"] category.
+### Format
 
-["Feature Requests, Ideas"]: https://github.com/ghostty-org/ghostty/discussions/new?category=feature-requests-ideas
+- Zig: `zig fmt .`
+- Swift: `swiftlint lint --strict --fix` (if you have
+  [SwiftLint](https://github.com/realm/SwiftLint) installed)
+- Everything else: `prettier -w .`
 
-### I've implemented a feature
+### Repo layout
 
-1. If there is an issue for the feature, open a pull request straight away.
-2. If there is no issue, open a discussion and link to your branch.
-3. If you want to live dangerously, open a pull request and
-   [hope for the best](#pull-requests-implement-an-issue).
+| Path                  | What's there                                                      |
+| --------------------- | ----------------------------------------------------------------- |
+| `src/`                | Ghostty's terminal engine, plus Wex's CLI additions in `src/cli/` |
+| `macos/`              | The Wex Mac and iPhone apps (`macos/Lostty.xcodeproj`)            |
+| `macos/LosttyRemote/` | Swift package the phone uses for SSH and tmux                     |
+| `docs/`               | Wex docs; `docs/skins/` has the example skins config              |
 
-### I have a question which is neither a bug report nor a feature request
+Wex still merges from upstream Ghostty, so code for other platforms
+(`src/apprt/gtk`, `flatpak/`, `snap/` and so on) stays even though Wex is
+Mac-only. Leave it in place. Ghostty's project tooling that the build never
+uses (Nix, Doxygen, examples) was removed. See [UPGRADING.md](UPGRADING.md)
+for merging a new Ghostty release.
 
-Open an [Q&A discussion], or join our [Discord Server] and ask away in the
-`#help` forum channel.
+### Logging
 
-Do not use the `#terminals` or `#development` channels to ask for help —
-those are for general discussion about terminals and Ghostty development
-respectively. If you do ask a question there, you will be redirected to
-`#help` instead.
+Debug builds log to `stderr`. On macOS, logs also go to the unified log.
+To watch them live:
 
-> [!NOTE]
-> If your question is about a missing feature, please open a discussion under
-> the ["Feature Requests, Ideas"] category. If Ghostty is behaving
-> unexpectedly, use the ["Issue Triage"] category.
->
-> The "Q&A" category is strictly for other kinds of discussions and do not
-> require detailed information unlike the two other categories, meaning that
-> maintainers would have to spend the extra effort to ask for basic information
-> if you submit a bug report under this category.
->
-> Therefore, please **pay attention to the category** before opening
-> discussions to save us all some time and energy. Thank you!
+```sh
+log stream --level debug --process wex
+```
 
-[Q&A discussion]: https://github.com/ghostty-org/ghostty/discussions/new?category=q-a
-[Discord Server]: https://discord.gg/ghostty
+The `GHOSTTY_LOG` environment variable picks where logs go: `stderr`,
+`macos` (the unified log), or both separated by a comma. Prefix one with
+`no-` to turn it off, or use `true` / `false` for all or none. For example,
+`GHOSTTY_LOG=stderr,no-macos`.
 
-## General Patterns
+### Debugging tips
 
-### Issues are Actionable
+- Run the Debug app straight from the terminal to see `stderr`:
+  `macos/build/Debug/Wex.app/Contents/MacOS/wex`
+- Don't launch a dev build from inside another Wex or Ghostty pane with
+  `open`: it inherits that app's `GHOSTTY_RESOURCES_DIR`, and the `skins`
+  shell function breaks in every new pane.
+- For memory leaks (Zig can't see leaks in the engine's C libraries), run
+  the Debug app under Instruments' Leaks template.
 
-The Ghostty [issue tracker](https://github.com/ghostty-org/ghostty/issues)
-is for _actionable items_.
+### Stable and beta
 
-Unlike some other projects, Ghostty **does not use the issue tracker for
-discussion or feature requests**. Instead, we use GitHub
-[discussions](https://github.com/ghostty-org/ghostty/discussions) for that.
-Once a discussion reaches a point where a well-understood, actionable
-item is identified, it is moved to the issue tracker. **This pattern
-makes it easier for maintainers or contributors to find issues to work on
-since _every issue_ is ready to be worked on.**
+Wex comes in two builds of the same `main`:
 
-If you are experiencing a bug and have clear steps to reproduce it, please
-open an issue. If you are experiencing a bug but you are not sure how to
-reproduce it or aren't sure if it's a bug, please open a discussion.
-If you have an idea for a feature, please open a discussion.
+- **Wex**, stable: the finished build people download.
+- **Wex Beta**: the same, plus features that aren't finished yet. Today that's Branches and the canvas.
 
-### Pull Requests Implement an Issue
+Both are `/Applications/Wex.app` with the same settings, terminals and phone pairing, so a Mac has one or the other. The beta says "Wex Beta" and has a BETA band on its icon. Each follows its own update feed; to switch, download the other one.
 
-Pull requests should be associated with a previously accepted issue.
-**If you open a pull request for something that wasn't previously discussed,**
-it may be closed or remain stale for an indefinite period of time. I'm not
-saying it will never be accepted, but the odds are stacked against you.
+- `macos/install.sh` builds the beta; `macos/install.sh --stable` builds stable. `macos/setup.sh` installs stable.
+- Debug builds from Xcode are the beta.
+- To keep a feature in the beta, check `LosttyChannel.current` (add a named check like `hasBranches`) and make sure stable does none of its work.
+- `macos/make-beta-icon.swift` remakes the beta icon after the icon changes.
 
-Issues tagged with "feature" represent accepted, well-scoped feature requests.
-If you implement an issue tagged with feature as described in the issue, your
-pull request will be accepted with a high degree of certainty.
+### Editions
 
-> [!NOTE]
->
-> **Pull requests are NOT a place to discuss feature design.** Please do
-> not open a WIP pull request to discuss a feature. Instead, use a discussion
-> and link to your branch.
+Wex Beta also comes in editions. **Core** is `main`: the owner's own Wex. Each other edition is Core with one agent harness integrated, built from its own branch, `edition/<name>`. Editions stay local; only `main` is pushed, and releases are built from `main`, so what people download is always Core.
+
+- Orca was promoted: its code is in `main` and `macos/install.sh` builds Wex Beta as Orca by default (`--edition core` for plain Wex), so it has no branch. Releases (`--stable`) are still Core.
+- Start an edition from main: `git branch edition/<name> main`. Build it from that branch, or from a worktree branched from it, with `macos/install.sh` (the name comes from the branch) or `macos/install.sh --edition <name>`.
+- A build carries its edition in its Info.plist (`LosttyEdition`, read by `LosttyEdition.current`). An edition's About window says "Wex Beta · Orca"; Core's is unchanged.
+- `install.sh` keeps every beta edition it installs in `~/Library/Application Support/Wex/Editions/<name>.app`. The first install that uses this keeps the Core build it replaces there too. Once the library holds more than one edition, the menu bar shows **Edition** to switch between them; switching restarts into the other edition, keeping every terminal.
+- An edition's code goes in `macos/Sources/Editions/<Name>/` and `src/cli/editions/<name>/`, and its data in `Application Support/Wex/editions/<name>/`, never in Core's files. `macos/edition-core-diff.sh <name>` shows what an edition changes outside its folders.
+- After each merge into `main`, merge `main` into every edition branch. Nothing moves from an edition into `main` except a feature the owner promotes, ported as its own change.
+
+### Release
+
+Releases are made on the owner's Mac with `macos/release.sh`. It builds Wex, signs it as Developer ID, has Apple notarize `Wex.dmg`, and publishes it with Sparkle's `appcast.xml` as a GitHub release. Installed copies find it through that feed.
+
+Export `WEX_TEAM_ID` with your Apple Developer team ID for both release and phone shipping. For Mac releases also export `WEX_NOTARY_PROFILE` with your notarytool keychain profile name. Keep these in your local shell configuration.
+
+1. **Developer ID Application certificate:** Xcode → Settings → Accounts → Manage Certificates → **+** → Developer ID Application. Only the Account Holder can make it.
+2. **Notarization login:** make an app-specific password at [account.apple.com](https://account.apple.com), then run `xcrun notarytool store-credentials "$WEX_NOTARY_PROFILE" --apple-id <your Apple ID> --team-id "$WEX_TEAM_ID"`.
+3. **Update-signing key:** `macos/release.sh --make-key` puts the key in your login keychain and its public half in `macos/Lostty-Info.plist`. Commit that and push it to main.
+
+Then, from a clean checkout of GitHub's `main`:
+
+```sh
+macos/release.sh --dry-run   # everything but publishing
+macos/release.sh             # 0.2, 0.3, …; --version 1.0 to jump
+```
+
+It opens the release notes in `$EDITOR` first; an empty file stops it.
+
+Each stable release also publishes its matching beta (`vX.Y-beta.1`, as a pre-release, plus the fixed `beta` release that holds the beta's feed). To publish a beta by itself, run `macos/release.sh --beta`: the next beta of the latest stable, with notes since the last release of either kind.
