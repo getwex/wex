@@ -19,6 +19,26 @@ const crash_report = @import("crash_report.zig");
 const show_face = @import("show_face.zig");
 const boo = @import("boo.zig");
 const new_window = @import("new_window.zig");
+const skins = @import("skins.zig");
+const claude_state = @import("claude_state.zig");
+const claude_hooks = @import("claude_hooks.zig");
+const claude_usage = @import("claude_usage.zig");
+const sharpen_log = @import("sharpen_log.zig");
+const close_check = @import("close_check.zig");
+const guard = @import("guard.zig");
+const tmux_launch = @import("tmux_launch.zig");
+const tmux_rename = @import("tmux_rename.zig");
+const peers = @import("peers.zig");
+const ticket = @import("ticket.zig");
+const open_terminal = @import("open_terminal.zig");
+const close_terminal = @import("close_terminal.zig");
+const agent = @import("agent.zig");
+const agent_watch = @import("agent_watch.zig");
+const visual = @import("editions/orca/visual.zig");
+const job = @import("editions/orca/job.zig");
+const captain = @import("editions/orca/captain.zig");
+const feature = @import("editions/orca/feature.zig");
+const card = @import("editions/orca/card.zig");
 
 /// Special commands that can be invoked via CLI flags. These are all
 /// invoked by using `+<action>` as a CLI flag. The only exception is
@@ -68,6 +88,68 @@ pub const Action = enum {
 
     // Use IPC to tell the running Ghostty to open a new window.
     @"new-window",
+
+    // Ghostty Skins: preview and set this pane's skin.
+    skins,
+
+    // Lostty: report Claude Code's state to this pane (run by hooks).
+    @"claude-state",
+    @"sharpen-log",
+
+    // Lostty: install or remove the Claude Code hooks that drive the trace.
+    @"claude-hooks",
+
+    // Lostty: Claude Code's status line command; reports context and plan
+    // usage to this pane.
+    @"claude-usage",
+
+    // Lostty: answer the canvas close check (run by the lostty-close-check
+    // skill).
+    @"close-check",
+
+    // Lostty: the PreToolUse guard that stops critical agent actions
+    // until you approve them (run by hooks).
+    guard,
+
+    // Lostty Mobile: run a new pane's shell in its own session on Lostty's
+    // private tmux, or adopt an existing session.
+    @"tmux-launch",
+
+    // Lostty Mobile: name the pane's tmux session after its project (run
+    // by the zsh snippet).
+    @"tmux-rename",
+
+    // Lostty: who else works on this repo, and where the installed build
+    // came from, to check with before installing or merging.
+    peers,
+
+    // Lostty: a feature's agent reports on its zone board ticket.
+    ticket,
+
+    // Lostty Orca: open a terminal with an agent in it, from a script or
+    // another agent.
+    @"open-terminal",
+    // Wex Orca: close a helper terminal this one opened.
+    @"close-terminal",
+    // Lostty: a coordinator opens an agent on the canvas, and an agent
+    // reports to the one that opened it.
+    agent,
+
+    // Lostty: follow a Claude Code subagent's transcript, one step a line.
+    @"agent-watch",
+
+    // Lostty Orca edition: open an agent's HTML page in a card beside it.
+    visual,
+
+    // Lostty Orca edition: name a terminal's job on its row.
+    job,
+    captain,
+
+    // Wex Orca edition: end a feature, and what its terminal opened for it.
+    feature,
+
+    // Lostty Orca edition: print a card an agent fills (what it knows, its queue).
+    card,
 
     pub fn detectSpecialCase(arg: []const u8) ?SpecialCase(Action) {
         // If we see a "-e" and we haven't seen a command yet, then
@@ -147,6 +229,26 @@ pub const Action = enum {
             .@"show-face" => try show_face.run(alloc),
             .boo => try boo.run(alloc),
             .@"new-window" => try new_window.run(alloc),
+            .skins => try skins.run(alloc),
+            .@"claude-state" => try claude_state.run(alloc),
+            .@"sharpen-log" => try sharpen_log.run(alloc),
+            .@"claude-hooks" => try claude_hooks.run(alloc),
+            .@"claude-usage" => try claude_usage.run(alloc),
+            .@"close-check" => try close_check.run(alloc),
+            .guard => try guard.run(alloc),
+            .@"tmux-launch" => try tmux_launch.run(alloc),
+            .@"tmux-rename" => try tmux_rename.run(alloc),
+            .peers => try peers.run(alloc),
+            .ticket => try ticket.run(alloc),
+            .@"open-terminal" => try open_terminal.run(alloc),
+            .@"close-terminal" => try close_terminal.run(alloc),
+            .agent => try agent.run(alloc),
+            .@"agent-watch" => try agent_watch.run(alloc),
+            .visual => try visual.run(alloc),
+            .job => try job.run(alloc),
+            .captain => try captain.run(alloc),
+            .feature => try feature.run(alloc),
+            .card => try card.run(alloc),
         };
     }
 
@@ -154,6 +256,13 @@ pub const Action = enum {
     /// path from the root src/ directory.
     pub fn file(comptime self: Action) []const u8 {
         comptime {
+            // Orca's extra actions push helpgen past the default quota.
+            @setEvalBranchQuota(10_000);
+            if (self == .visual) return "cli/editions/orca/visual.zig";
+            if (self == .job) return "cli/editions/orca/job.zig";
+            if (self == .captain) return "cli/editions/orca/captain.zig";
+            if (self == .feature) return "cli/editions/orca/feature.zig";
+            if (self == .card) return "cli/editions/orca/card.zig";
             const filename = filename: {
                 const tag = @tagName(self);
                 var filename: [tag.len]u8 = undefined;
@@ -186,6 +295,26 @@ pub const Action = enum {
                 .@"show-face" => show_face.Options,
                 .boo => boo.Options,
                 .@"new-window" => new_window.Options,
+                .skins => skins.Options,
+                .@"claude-state" => claude_state.Options,
+                .@"sharpen-log" => sharpen_log.Options,
+                .@"claude-hooks" => claude_hooks.Options,
+                .@"claude-usage" => claude_usage.Options,
+                .@"close-check" => close_check.Options,
+                .guard => guard.Options,
+                .@"tmux-launch" => tmux_launch.Options,
+                .@"tmux-rename" => tmux_rename.Options,
+                .peers => peers.Options,
+                .ticket => ticket.Options,
+                .@"open-terminal" => open_terminal.Options,
+                .@"close-terminal" => close_terminal.Options,
+                .agent => agent.Options,
+                .@"agent-watch" => agent_watch.Options,
+                .visual => visual.Options,
+                .job => job.Options,
+                .captain => captain.Options,
+                .feature => feature.Options,
+                .card => card.Options,
             };
         }
     }
@@ -299,4 +428,39 @@ test "parse action plus ignores -e" {
             actionpkg.detectIter(Action, &iter),
         );
     }
+}
+
+test {
+    _ = skins;
+    _ = claude_state;
+    _ = claude_hooks;
+    _ = claude_usage;
+    _ = sharpen_log;
+    _ = close_check;
+    _ = guard;
+    _ = @import("guard/wire.zig");
+    _ = tmux_launch;
+    _ = tmux_rename;
+    _ = peers;
+    _ = ticket;
+    _ = @import("editions/orca/open_terminal.zig");
+    _ = @import("editions/orca/helpers.zig");
+    _ = agent;
+    _ = agent_watch;
+    _ = visual;
+    _ = job;
+    _ = captain;
+    _ = feature;
+    _ = card;
+    _ = @import("tmux/naming.zig");
+    _ = @import("tmux/session.zig");
+    _ = @import("tmux/snippet_test.zig");
+    _ = @import("guard/shell.zig");
+    _ = @import("guard/paths.zig");
+    _ = @import("guard/config.zig");
+    _ = @import("guard/git.zig");
+    _ = @import("guard/catalog.zig");
+    _ = @import("guard/decide.zig");
+    _ = @import("command_key.zig");
+    _ = @import("wex.zig");
 }

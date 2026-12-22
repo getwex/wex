@@ -19,6 +19,9 @@ const CoreApp = @import("../App.zig");
 const CoreInspector = @import("../inspector/main.zig").Inspector;
 const CoreSurface = @import("../Surface.zig");
 const configpkg = @import("../config.zig");
+// Lostty Mobile: the remote termio backend config.
+const termio = @import("../termio.zig");
+const tmux_session = @import("../cli/tmux/session.zig");
 const Config = configpkg.Config;
 
 const log = std.log.scoped(.embedded_window);
@@ -419,6 +422,10 @@ pub const Surface = struct {
     /// that getTitle works without the implementer needing to save it.
     title: ?[:0]const u8 = null,
 
+    /// Lostty Mobile: set when the app created a remote surface; the core
+    /// surface reads it through `termioRemote` to pick its backend.
+    remote_io: ?termio.Remote.Config = null,
+
     /// Surface initialization options.
     pub const Options = extern struct {
         /// The platform that this surface is being initialized for and
@@ -460,6 +467,14 @@ pub const Surface = struct {
 
         /// Context for the new surface
         context: apprt.surface.NewSurfaceContext = .window,
+
+        /// Lostty Mobile: 0 runs a local process (the default); 1 makes this
+        /// a remote surface (termio/Remote.zig) whose bytes come from
+        /// `ghostty_surface_io_feed` and go out through these callbacks.
+        io_mode: c_int = 0,
+        io_userdata: ?*anyopaque = null,
+        io_write: ?termio.Remote.WriteFn = null,
+        io_resize: ?termio.Remote.ResizeFn = null,
     };
 
     pub fn init(self: *Surface, app: *App, opts: Options) !void {
@@ -467,6 +482,7 @@ pub const Surface = struct {
             .app = app,
             .platform = try .init(opts.platform_tag, opts.platform),
             .userdata = opts.userdata,
+            .remote_io = remoteConfig(opts), // Lostty Mobile: remote.
             .core_surface = undefined,
             .content_scale = .{
                 .x = @floatCast(opts.scale_factor),
@@ -530,7 +546,9 @@ pub const Surface = struct {
             const cmd = std.mem.sliceTo(c_command, 0);
             if (cmd.len > 0) {
                 config.command = .{ .shell = cmd };
-                config.@"wait-after-command" = true;
+                // Lostty Mobile: the tmux launcher is the pane's shell, so the
+                // pane closes when the shell exits, like a plain pane.
+                config.@"wait-after-command" = !tmux_session.isLauncherCommand(cmd);
             }
         }
 
@@ -903,6 +921,25 @@ pub const Surface = struct {
         };
     }
 
+    /// Paste explicit text into the surface as if it came from the
+    /// clipboard, regardless of the actual clipboard contents. Unlike
+    /// textCallback, this honors paste protection: unsafe text routes
+    /// through the confirm_read_clipboard callback before it is sent.
+    pub fn pasteText(self: *Surface, text: [:0]const u8) void {
+        if (text.len == 0) return;
+
+        // The request state must be heap allocated because it outlives
+        // this call if confirmation is required. completeClipboardRequest
+        // takes ownership of it in every path.
+        const alloc = self.app.core_app.alloc;
+        const state = alloc.create(apprt.ClipboardRequest) catch |err| {
+            log.err("error allocating paste request err={}", .{err});
+            return;
+        };
+        state.* = .{ .paste = {} };
+        self.completeClipboardRequest(text, state, false);
+    }
+
     pub fn focusCallback(self: *Surface, focused: bool) void {
         self.core_surface.focusCallback(focused) catch |err| {
             log.err("error in focus callback err={}", .{err});
@@ -979,6 +1016,12 @@ pub const Surface = struct {
         return env;
     }
 
+    /// Lostty Mobile: the remote IO the app asked for, or null for a local
+    /// process. Read by the core surface when it starts its termio.
+    pub fn termioRemote(self: *const Surface) ?termio.Remote.Config {
+        return self.remote_io;
+    }
+
     /// The cursor position from the host directly is in screen coordinates but
     /// all our interface works in pixels.
     fn cursorPosToPixels(self: *const Surface, pos: apprt.CursorPos) !apprt.CursorPos {
@@ -986,6 +1029,12 @@ pub const Surface = struct {
         return .{ .x = pos.x * scale.x, .y = pos.y * scale.y };
     }
 };
+
+/// Lostty Mobile: the remote backend's config from surface options, or null
+/// for a local process (the default, an unknown mode, or a missing callback).
+fn remoteConfig(opts: Surface.Options) ?termio.Remote.Config {
+    return termio.Remote.fromOptions(opts.io_mode, opts.io_userdata, opts.io_write, opts.io_resize);
+}
 
 /// Inspector is the state required for the terminal inspector. A terminal
 /// inspector is 1:1 with a Surface.
@@ -1675,7 +1724,7 @@ pub const CAPI = struct {
         return true;
     }
 
-    export fn ghostty_surface_free_text(ptr: *Text) void {
+    export fn ghostty_surface_free_text(_: *Surface, ptr: *Text) void {
         ptr.deinit();
     }
 
@@ -1802,6 +1851,54 @@ pub const CAPI = struct {
         len: usize,
     ) void {
         surface.textCallback(ptr[0..len]);
+    }
+
+    /// Paste text into the terminal as if it came from the clipboard.
+    /// Unlike ghostty_surface_text, this applies paste protection, so
+    /// unsafe text (e.g. containing newlines) requests confirmation via
+    /// the confirm_read_clipboard callback. The text must be null
+    /// terminated and is copied as needed before this returns.
+    export fn ghostty_surface_paste_text(
+        surface: *Surface,
+        ptr: [*:0]const u8,
+        len: usize,
+    ) void {
+        surface.pasteText(ptr[0..len :0]);
+    }
+
+    /// Lostty Mobile: bytes received for a remote surface, processed as a
+    /// local process's output would be. Safe from any thread. Ignored for
+    /// local surfaces.
+    export fn ghostty_surface_io_feed(
+        surface: *Surface,
+        ptr: [*]const u8,
+        len: usize,
+    ) void {
+        if (surface.core_surface.io.backend != .remote) return;
+        surface.core_surface.io.processOutput(ptr[0..len]);
+    }
+
+    /// Lostty Mobile: a remote surface lost its connection; shows a quiet
+    /// "reconnecting…" line. Safe from any thread.
+    export fn ghostty_surface_io_disconnected(surface: *Surface) void {
+        if (surface.core_surface.io.backend != .remote) return;
+        surface.core_surface.io.processOutput(termio.Remote.disconnected_notice);
+    }
+
+    /// Lostty Mobile: a remote surface's program ended (the tmux session
+    /// is gone); handled as a local process exit, so the surface closes
+    /// unless it waits after commands. Main thread only.
+    export fn ghostty_surface_io_exited(surface: *Surface, exit_code: u32) void {
+        const remote = switch (surface.core_surface.io.backend) {
+            .remote => |*r| r,
+            else => return,
+        };
+        surface.core_surface.handleMessage(.{ .child_exited = .{
+            .exit_code = exit_code,
+            .runtime_ms = remote.runtimeMs(),
+        } }) catch |err| {
+            log.warn("error handling remote exit err={}", .{err});
+        };
     }
 
     /// Set the preedit text for the surface. This is used for IME

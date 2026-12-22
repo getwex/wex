@@ -14,7 +14,6 @@ const WasmTarget = @import("../os/wasm/target.zig").Target;
 const expandPath = @import("../os/path.zig").expand;
 
 const gtk = @import("gtk.zig");
-const GitVersion = @import("GitVersion.zig");
 
 /// Standard build configuration options.
 optimize: std.builtin.OptimizeMode,
@@ -210,66 +209,22 @@ pub fn init(b: *std.Build, appVersion: []const u8) !Config {
         []const u8,
         "version-string",
         "A specific version string to use for the build. " ++
-            "If not specified, git will be used. This must be a semantic version.",
+            "If not specified, it is this version with -dev. This must be a semantic version.",
     );
 
     config.version = if (version_string) |v|
         // If an explicit version is given, we always use it.
         try std.SemanticVersion.parse(v)
     else version: {
+        // Lostty: no branch or commit from git, which would rebuild the whole
+        // engine for every commit. The app names its own commit
+        // (LosttyBuildCommit), and release.sh passes a version.
         const app_version = try std.SemanticVersion.parse(appVersion);
-
-        // Is ghostty a dependency? If so, skip git detection.
-        // @src().file won't resolve from b.build_root unless ghostty
-        // is the project being built.
-        b.build_root.handle.access(@src().file, .{}) catch break :version .{
-            .major = app_version.major,
-            .minor = app_version.minor,
-            .patch = app_version.patch,
-        };
-
-        // If no explicit version is given, we try to detect it from git.
-        const vsn = GitVersion.detect(b) catch |err| switch (err) {
-            // If Git isn't available we just make an unknown dev version.
-            error.GitNotFound,
-            error.GitNotRepository,
-            => break :version .{
-                .major = app_version.major,
-                .minor = app_version.minor,
-                .patch = app_version.patch,
-                .pre = "dev",
-                .build = "0000000",
-            },
-
-            else => return err,
-        };
-        if (vsn.tag) |tag| {
-            // Tip releases behave just like any other pre-release so we skip.
-            if (!std.mem.eql(u8, tag, "tip")) {
-                const expected = b.fmt("v{d}.{d}.{d}", .{
-                    app_version.major,
-                    app_version.minor,
-                    app_version.patch,
-                });
-
-                if (!std.mem.eql(u8, tag, expected)) {
-                    @panic("tagged releases must be in vX.Y.Z format matching build.zig");
-                }
-
-                break :version .{
-                    .major = app_version.major,
-                    .minor = app_version.minor,
-                    .patch = app_version.patch,
-                };
-            }
-        }
-
         break :version .{
             .major = app_version.major,
             .minor = app_version.minor,
             .patch = app_version.patch,
-            .pre = vsn.branch,
-            .build = vsn.short_hash,
+            .pre = "dev",
         };
     };
 

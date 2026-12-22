@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 280" width="1120" height="280" role="img" aria-label="How the Wex iPhone app connects directly to your Mac over SSH and Tailscale with no Wex server in between">
+  <defs>
+    <pattern id="dotsL" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1.15" fill="#E2DFE7"/>
+    </pattern>
+    <linearGradient id="tunnelGradL" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2F6FE0"/>
+      <stop offset="50%" stop-color="#7B4CE0"/>
+      <stop offset="100%" stop-color="#248F60"/>
+    </linearGradient>
+    <marker id="arrowRL" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#2F6FE0"/>
+    </marker>
+    <marker id="arrowGL" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#248F60"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas background -->
+  <rect width="1120" height="280" rx="16" fill="#F8F7FA"/>
+  <rect width="1120" height="280" rx="16" fill="url(#dotsL)"/>
+  <rect x="0.5" y="0.5" width="1119" height="279" rx="15.5" fill="none" stroke="#E0DCE6"/>
+
+  <!-- Node 1: iPhone -->
+  <g transform="translate(44, 62)">
+    <rect width="236" height="156" rx="14" fill="#FFFFFF" stroke="#DDD8E4" stroke-width="1.2"/>
+    <rect x="18" y="18" width="28" height="28" rx="7" fill="#F3F1F6" stroke="#DDD8E4"/>
+    <rect x="26" y="23" width="12" height="18" rx="2.5" fill="none" stroke="#0C0B0E" stroke-width="1.4"/>
+    <line x1="30" y1="38" x2="34" y2="38" stroke="#0C0B0E" stroke-width="1.4" stroke-linecap="round"/>
+    <text x="58" y="31" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="14" font-weight="600" fill="#0C0B0E">iPhone</text>
+    <text x="58" y="47" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="11.5" fill="#5D5666">Wex companion app</text>
+    <line x1="18" y1="62" x2="218" y2="62" stroke="#ECE9F1"/>
+    <text x="18" y="84" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" fill="#2A2630">• Device-only SSH key</text>
+    <text x="18" y="104" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" fill="#2A2630">• QR-code pairing</text>
+    <text x="18" y="124" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" fill="#2A2630">• Needs You / Done list</text>
+    <text x="18" y="142" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="10.5" fill="#756E7F">Key never leaves the phone</text>
+  </g>
+
+  <!-- Connector 1 -> 2 -->
+  <line x1="286" y1="140" x2="378" y2="140" stroke="#2F6FE0" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arrowRL)" marker-start="url(#arrowRL)"/>
+  <text x="332" y="127" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" fill="#5D5666">SSH</text>
+
+  <!-- Node 2: Tailscale Private Network -->
+  <g transform="translate(384, 54)">
+    <rect width="310" height="172" rx="14" fill="#FFFFFF" stroke="url(#tunnelGradL)" stroke-width="1.5"/>
+    <rect x="86" y="-12" width="138" height="24" rx="12" fill="#ECF8F2" stroke="#248F60" stroke-width="1"/>
+    <circle cx="101" cy="0" r="3.5" fill="#248F60"/>
+    <text x="112" y="4" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="11" font-weight="600" fill="#174D35">No Wex server</text>
+
+    <text x="155" y="42" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="15" font-weight="600" fill="#0C0B0E">Your Tailscale network</text>
+    <text x="155" y="61" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="11.5" fill="#5D5666">Private, peer-to-peer encrypted tunnel</text>
+
+    <rect x="22" y="80" width="266" height="34" rx="8" fill="#F4F2F7" stroke="#E2DFE7"/>
+    <text x="155" y="101" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#2F6FE0">Key-only auth · Password logins off</text>
+
+    <rect x="22" y="124" width="266" height="30" rx="8" fill="#F4F2F7" stroke="#E2DFE7"/>
+    <text x="155" y="143" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="11" fill="#5D5666">No relay · No account · Same Tailscale login</text>
+  </g>
+
+  <!-- Connector 2 -> 3 -->
+  <line x1="700" y1="140" x2="792" y2="140" stroke="#248F60" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arrowGL)" marker-start="url(#arrowGL)"/>
+  <text x="746" y="127" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" fill="#5D5666">tmux</text>
+
+  <!-- Node 3: Mac -->
+  <g transform="translate(798, 46)">
+    <rect width="278" height="188" rx="14" fill="#FFFFFF" stroke="#DDD8E4" stroke-width="1.2"/>
+    <rect x="18" y="18" width="28" height="28" rx="7" fill="#F3F1F6" stroke="#DDD8E4"/>
+    <rect x="24" y="25" width="16" height="11" rx="1.8" fill="none" stroke="#0C0B0E" stroke-width="1.4"/>
+    <line x1="22" y1="39" x2="42" y2="39" stroke="#0C0B0E" stroke-width="1.4" stroke-linecap="round"/>
+    <text x="58" y="31" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="14" font-weight="600" fill="#0C0B0E">Your Mac</text>
+    <text x="58" y="47" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="11.5" fill="#5D5666">Remote Login + tmux + Wex</text>
+    <line x1="18" y1="62" x2="260" y2="62" stroke="#ECE9F1"/>
+
+    <rect x="18" y="76" width="242" height="28" rx="6" fill="#F4F2F7" stroke="#E2DFE7"/>
+    <circle cx="32" cy="90" r="4" fill="#D97746"/>
+    <text x="44" y="94" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#0C0B0E">Claude Code</text>
+    <text x="248" y="94" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="10.5" fill="#B57B14">Waiting</text>
+
+    <rect x="18" y="110" width="242" height="28" rx="6" fill="#F4F2F7" stroke="#E2DFE7"/>
+    <circle cx="32" cy="124" r="4" fill="#17151B"/>
+    <text x="44" y="128" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#0C0B0E">Codex</text>
+    <text x="248" y="128" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="10.5" fill="#248F60">Working</text>
+
+    <rect x="18" y="144" width="242" height="28" rx="6" fill="#F4F2F7" stroke="#E2DFE7"/>
+    <circle cx="32" cy="158" r="4" fill="#2F6FE0"/>
+    <text x="44" y="162" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#0C0B0E">Gemini (agy)</text>
+    <text x="248" y="162" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="10.5" fill="#248F60">Working</text>
+  </g>
+</svg>

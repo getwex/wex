@@ -1,0 +1,34 @@
+name: Bug report
+description: Show how to reproduce a problem in Wex.
+body:
+  - type: markdown
+    attributes:
+      value: "For security problems, [report privately](https://github.com/getwex/wex/security/policy). Remove secrets, pairing codes, personal paths and private terminal output."
+  - type: input
+    id: environment
+    attributes:
+      label: Which build and devices?
+      description: Include Wex version or commit, edition, macOS and, if relevant, iOS and agent CLI version.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can I reproduce it?
+      placeholder: |
+        1. Open a terminal in an empty folder.
+        2. …
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What did you expect, and what happened instead?
+      description: Include how often it happens and any workaround.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Redacted evidence
+      description: A short log excerpt or cropped screenshot can help.

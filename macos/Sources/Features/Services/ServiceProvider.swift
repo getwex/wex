@@ -52,7 +52,7 @@ class ServiceProvider: NSObject {
 
             switch target {
             case .window:
-                _ = TerminalController.newWindow(delegate.ghostty, withBaseConfig: config)
+                MainActor.assumeIsolated { _ = CanvasController.newWindow(delegate.ghostty, config: config) }
 
             case .tab:
                 _ = TerminalController.newTab(

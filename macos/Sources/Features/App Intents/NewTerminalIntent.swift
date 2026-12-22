@@ -107,10 +107,7 @@ struct NewTerminalIntent: AppIntent {
         }
         switch location {
         case .window:
-            let newController = TerminalController.newWindow(
-                ghostty,
-                withBaseConfig: config,
-                withParent: parent?.window)
+            let newController = CanvasController.newWindow(ghostty, config: config).card
             if let view = newController.surfaceTree.root?.leftmostLeaf() {
                 return .result(value: TerminalEntity(view))
             }

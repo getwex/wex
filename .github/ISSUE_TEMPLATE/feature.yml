@@ -1,0 +1,21 @@
+name: Feature request
+description: Describe a task you wish were easier in Wex.
+body:
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do?
+      description: Walk through one example on Mac or iPhone. Leave out private project details.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a good result look like?
+      description: How would you know the change helped?
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: What do you do today?

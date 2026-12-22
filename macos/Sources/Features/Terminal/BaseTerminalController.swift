@@ -2,6 +2,7 @@ import Cocoa
 import SwiftUI
 import Combine
 import GhosttyKit
+import LosttyRemote
 
 /// A base class for windows that can contain Ghostty windows. This base class implements
 /// the bare minimum functionality that every terminal window in Ghostty should implement.
@@ -37,7 +38,11 @@ class BaseTerminalController: NSWindowController,
 
     /// The currently focused surface.
     var focusedSurface: Ghostty.SurfaceView? {
-        didSet { syncFocusToSurfaceTree() }
+        didSet {
+            syncFocusToSurfaceTree()
+            // Ghostty Skins: keep the title-bar chip on the focused pane.
+            (window as? TerminalWindow)?.extensionSidebarModel.focusedSurfaceID = focusedSurface?.id
+        }
     }
 
     /// The tree of splits within this terminal window.
@@ -95,8 +100,12 @@ class BaseTerminalController: NSWindowController,
         didSet { applyTitleToWindow() }
     }
 
+    /// Lostty Mobile: the override came from the focused pane's session
+    /// label, so it follows focus and goes when the label does.
+    private var titleOverrideFromLabel = false
+
     /// The last computed title from the focused surface (without the override).
-    private var lastComputedTitle: String = "👻"
+    private var lastComputedTitle: String = "Wex"
 
     /// The time that undo/redo operations that contain running ptys are valid for.
     var undoExpiration: Duration {
@@ -126,6 +135,13 @@ class BaseTerminalController: NSWindowController,
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported for this view")
+    }
+
+    /// Lostty makes no sounds: a key nothing takes is dropped, not beeped
+    /// at (the end of the window's responder chain is its controller).
+    override func noResponder(for eventSelector: Selector) {
+        guard eventSelector != #selector(NSResponder.keyDown(with:)) else { return }
+        super.noResponder(for: eventSelector)
     }
 
     init(_ ghostty: Ghostty.App,
@@ -292,6 +308,9 @@ class BaseTerminalController: NSWindowController,
         if to.isEmpty {
             focusedSurface = nil
         }
+
+        // Lostty: the Branches panel drops closed panes from its list.
+        NotificationCenter.default.post(name: .losttySurfaceTreeDidChange, object: self)
     }
 
     /// Update all surfaces with the focus state. This ensures that libghostty has an accurate view about
@@ -378,12 +397,32 @@ class BaseTerminalController: NSWindowController,
             guard response == .alertFirstButtonReturn else { return }
 
             let newTitle = textField.stringValue
-            if newTitle.isEmpty {
-                self.titleOverride = nil
-            } else {
-                self.titleOverride = newTitle
-            }
+            self.renameTab(to: newTitle.isEmpty ? nil : newTitle)
         }
+    }
+
+    /// Lostty Mobile: shows the focused pane's session label (set here or
+    /// on the phone) as the tab title.
+    func applySessionLabel() {
+        let label = focusedSurface.flatMap { $0.inTmuxSession ? SessionSync.shared.labels[$0.id] : nil }
+        let next = SessionTitleOverride.next(current: titleOverride, fromLabel: titleOverrideFromLabel, label: label)
+        titleOverrideFromLabel = next.fromLabel
+        if titleOverride != next.title { titleOverride = next.title }
+    }
+
+    /// Rename Tab…: the tab's title, and the focused pane's session label,
+    /// so the phone shows the same name. nil restores both.
+    func renameTab(to title: String?) {
+        guard let surface = focusedSurface, surface.inTmuxSession else {
+            titleOverride = title
+            titleOverrideFromLabel = false
+            return
+        }
+        // Text that cleans to nothing clears the label, so it clears the title too.
+        let cleaned = title.flatMap(SessionLabel.cleanLabel)
+        titleOverride = cleaned
+        titleOverrideFromLabel = cleaned != nil
+        SessionSync.shared.setLabel(cleaned, forPane: surface.id)
     }
 
     /// Close a surface from a view.
@@ -586,9 +625,11 @@ class BaseTerminalController: NSWindowController,
     @objc private func ghosttyDidCloseSurface(_ notification: Notification) {
         guard let target = notification.object as? Ghostty.SurfaceView else { return }
         guard let node = surfaceTree.root?.node(view: target) else { return }
-        closeSurface(
-            node,
-            withConfirmation: (notification.userInfo?["process_alive"] as? Bool) ?? false)
+        // Lostty Mobile: the core's process_alive is always true for a pane in
+        // a tmux session (alternate screen), so re-ask the tmux-aware check.
+        // For plain panes needsConfirmQuit is the core's answer, so no change.
+        let processAlive = (notification.userInfo?["process_alive"] as? Bool) ?? false
+        closeSurface(node, withConfirmation: processAlive && target.needsConfirmQuit)
     }
 
     @objc private func ghosttyDidNewSplit(_ notification: Notification) {
@@ -763,11 +804,8 @@ class BaseTerminalController: NSWindowController,
         }
 
         replaceSurfaceTree(removedTree, moveFocusFrom: oldFocusedSurface)
-        _ = TerminalController.newWindow(
-            ghostty,
-            tree: newTree,
-            position: notification.userInfo?[Notification.Name.ghosttySurfaceDragEndedNoTargetPointKey] as? NSPoint,
-            confirmUndo: false)
+        // A pane dragged out on its own: a card of it, never a window.
+        CanvasController.newWindow(ghostty, tree: newTree)
     }
 
     // MARK: Local Events
@@ -822,8 +860,11 @@ class BaseTerminalController: NSWindowController,
                 .store(in: &focusedSurfaceCancellables)
         } else {
             // There is no surface to listen to titles for.
-            titleDidChange(to: "👻")
+            titleDidChange(to: "Wex")
         }
+
+        // Lostty Mobile: the newly focused pane's session label, if any.
+        applySessionLabel()
     }
 
     private func computeTitle(title: String, bell: Bool) -> String {
@@ -840,17 +881,18 @@ class BaseTerminalController: NSWindowController,
         applyTitleToWindow()
     }
 
-    private func applyTitleToWindow() {
-        guard let window else { return }
-
+    /// The title to show: the override if set, else the focused pane's.
+    var windowTitle: String {
         if let titleOverride {
-            window.title = computeTitle(
-                title: titleOverride,
-                bell: focusedSurface?.bell ?? false)
-            return
+            return computeTitle(title: titleOverride, bell: focusedSurface?.bell ?? false)
         }
+        return lastComputedTitle
+    }
 
-        window.title = lastComputedTitle
+    /// Shows the title on the window. A canvas card overrides it, so only
+    /// the focused card titles the shared canvas window.
+    func applyTitleToWindow() {
+        window?.title = windowTitle
     }
 
     func pwdDidChange(to: URL?) {
@@ -927,8 +969,7 @@ class BaseTerminalController: NSWindowController,
         // Source is not in our tree - search other windows
         var sourceController: BaseTerminalController?
         var sourceNode: SplitTree<Ghostty.SurfaceView>.Node?
-        for window in NSApp.windows {
-            guard let controller = window.windowController as? BaseTerminalController else { continue }
+        for controller in Self.everyController {
             guard controller !== self else { continue }
             if let node = controller.surfaceTree.root?.node(view: source) {
                 sourceController = controller
@@ -1253,7 +1294,7 @@ class BaseTerminalController: NSWindowController,
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
-        let visible = self.window?.occlusionState.contains(.visible) ?? false
+        let visible = TestDoor.showing(self.window)
         for view in surfaceTree {
             if let surface = view.surface {
                 ghostty_surface_set_occlusion(surface, visible)
@@ -1543,6 +1584,8 @@ extension BaseTerminalController {
 
 extension Notification.Name {
     /// Terminal window aggregate bell state changed.
-    static let terminalWindowBellDidChangeNotification = Notification.Name("com.mitchellh.ghostty.terminalWindowBellDidChange")
+    static let terminalWindowBellDidChangeNotification = Notification.Name("com.lawliang.lostty.terminalWindowBellDidChange")
     static let terminalWindowHasBellKey = terminalWindowBellDidChangeNotification.rawValue + ".hasBell"
+    /// Lostty: a terminal window's panes were added, removed or rearranged.
+    static let losttySurfaceTreeDidChange = Notification.Name("LosttySurfaceTreeDidChange")
 }

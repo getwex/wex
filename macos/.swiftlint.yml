@@ -4,6 +4,8 @@ check_for_updates: false
 
 excluded:
   - build
+  - LosttyRemote/.build
+  - debug-window
 
 disabled_rules:
   - cyclomatic_complexity

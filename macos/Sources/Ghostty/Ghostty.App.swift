@@ -263,8 +263,28 @@ extension Ghostty {
         #if os(iOS)
         // MARK: Ghostty Callbacks (iOS)
 
-        static func wakeup(_ userdata: UnsafeMutableRawPointer?) {}
-        static func action(_ app: ghostty_app_t, target: ghostty_target_s, action: ghostty_action_s) -> Bool { return false }
+        static func wakeup(_ userdata: UnsafeMutableRawPointer?) {
+            // Lostty Mobile: process the core's messages (as on macOS).
+            guard let userdata else { return }
+            let state = Unmanaged<App>.fromOpaque(userdata).takeUnretainedValue()
+            DispatchQueue.main.async { state.appTick() }
+        }
+
+        static func action(_ app: ghostty_app_t, target: ghostty_target_s, action: ghostty_action_s) -> Bool {
+            // Lostty Mobile: only links. A tap asks the core what is under
+            // the finger (SurfaceView.link(at:)), and the answer comes back
+            // as the link being hovered, during that same call.
+            guard action.tag == GHOSTTY_ACTION_MOUSE_OVER_LINK,
+                  target.tag == GHOSTTY_TARGET_SURFACE,
+                  let surface = target.target.surface,
+                  let userdata = ghostty_surface_userdata(surface) else { return false }
+            let view = Unmanaged<SurfaceView>.fromOpaque(userdata).takeUnretainedValue()
+            let link = action.action.mouse_over_link
+            view.hoveredLink = link.len > 0 && link.url != nil
+                ? String(data: Data(bytes: link.url, count: link.len), encoding: .utf8)
+                : nil
+            return true
+        }
         static func readClipboard(
             _ userdata: UnsafeMutableRawPointer?,
             location: ghostty_clipboard_e,
@@ -288,7 +308,18 @@ extension Ghostty {
             confirm: Bool
         ) {}
 
-        static func closeSurface(_ userdata: UnsafeMutableRawPointer?, processAlive: Bool) {}
+        static func closeSurface(_ userdata: UnsafeMutableRawPointer?, processAlive: Bool) {
+            // Lostty Mobile: a remote session ended; the screen showing it
+            // goes back to the session list.
+            guard let userdata else { return }
+            let view = Unmanaged<SurfaceView>.fromOpaque(userdata).takeUnretainedValue()
+            // Asynchronously: the core calls this from inside a surface call, and
+            // a synchronous observer that drops the view would free the surface
+            // mid-call.
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .losttySurfaceClosed, object: view)
+            }
+        }
         #endif
 
         #if os(macOS)
@@ -548,6 +579,9 @@ extension Ghostty {
             case GHOSTTY_ACTION_PWD:
                 pwdChanged(app, target: target, v: action.action.pwd)
 
+            case GHOSTTY_ACTION_SET_USER_VAR:
+                userVarChanged(app, target: target, v: action.action.set_user_var)
+
             case GHOSTTY_ACTION_OPEN_CONFIG:
                 openConfig()
 
@@ -704,6 +738,13 @@ extension Ghostty {
         ) -> Bool {
             let action = Ghostty.Action.OpenURL(c: v)
 
+            // OSC 8 targets are producer-controlled terminal output. Keep them
+            // out of the unrestricted generic opener so unsafe local files and
+            // deceptive targets cannot reach Launch Services directly.
+            if action.kind == .osc8 {
+                return openUntrustedURL(action.url)
+            }
+
             // If the URL doesn't have a valid scheme we assume its a file path. The URL
             // initializer will gladly take invalid URLs (e.g. plain file paths) and turn
             // them into schema-less URLs, but these won't open properly in text editors.
@@ -716,6 +757,18 @@ extension Ghostty {
                 // like ~/Documents/file.txt resolve correctly.
                 let expandedPath = NSString(string: action.url).standardizingPath
                 url = URL(filePath: expandedPath)
+            }
+
+            // Unknown URLs are as untrusted as OSC 8 but may be plain paths,
+            // which UntrustedURL rejects, so check the file URL built above.
+            // Values with unsafe characters are passed unchanged so they are
+            // rejected before percent-encoding hides them.
+            if action.kind == .unknown {
+                let hasScheme = URL(string: action.url)?.scheme != nil
+                let target = hasScheme || UntrustedURL.containsUnsafeCharacters(action.url)
+                    ? action.url
+                    : url.absoluteString
+                return openUntrustedURL(target)
             }
 
             switch action.kind {
@@ -731,12 +784,37 @@ extension Ghostty {
                 // The extension will be HTML and we do the right thing automatically.
                 break
 
-            case .unknown:
-                break
+            case .osc8, .unknown:
+                assertionFailure("Untrusted URLs must use the safe-opening policy")
+                return true
             }
 
             // Open with the default application for the URL
             NSWorkspace.shared.open(url)
+            return true
+        }
+
+        private static func openUntrustedURL(_ value: String) -> Bool {
+            let target = UntrustedURL(value)
+            switch target.decision {
+            case .allow(let url):
+                _ = NSWorkspace.shared.open(url)
+
+            case .confirm(let url):
+                UntrustedURLAlert.presentConfirmation(
+                    for: url,
+                    displayString: target.displayString
+                )
+
+            case .deny(let reason):
+                UntrustedURLAlert.presentBlock(
+                    reason: reason,
+                    displayString: target.displayString
+                )
+            }
+
+            // Always report OSC 8 actions as handled. Returning false would
+            // cause the core to retry with the unrestricted fallback opener.
             return true
         }
 
@@ -1165,7 +1243,7 @@ extension Ghostty {
                 case GHOSTTY_TARGET_SURFACE:
                     guard let surface = target.target.surface else { return false }
                     guard let surfaceView = self.surfaceView(from: surface) else { return false }
-                    guard let controller = surfaceView.window?.windowController as? BaseTerminalController else { return false }
+                    guard let controller = surfaceView.terminalController else { return false }
 
                     // If the window has no splits, the action is not performable
                     guard controller.surfaceTree.isSplit else { return false }
@@ -1271,7 +1349,7 @@ extension Ghostty {
                 case GHOSTTY_TARGET_SURFACE:
                     guard let surface = target.target.surface else { return false }
                     guard let surfaceView = self.surfaceView(from: surface) else { return false }
-                    guard let controller = surfaceView.window?.windowController as? BaseTerminalController else { return false }
+                    guard let controller = surfaceView.terminalController else { return false }
 
                     // If the window has no splits, the action is not performable
                     guard controller.surfaceTree.isSplit else { return false }
@@ -1325,7 +1403,7 @@ extension Ghostty {
             case GHOSTTY_TARGET_SURFACE:
                 guard let surface = target.target.surface else { return false }
                 guard let surfaceView = self.surfaceView(from: surface) else { return false }
-                guard let controller = surfaceView.window?.windowController as? BaseTerminalController else { return false }
+                guard let controller = surfaceView.terminalController else { return false }
 
                 // If the window has no splits, the action is not performable
                 guard controller.surfaceTree.isSplit else { return false }
@@ -1392,7 +1470,7 @@ extension Ghostty {
             body: String,
             requireFocus: Bool = true) {
             let center = UNUserNotificationCenter.current()
-            center.requestAuthorization(options: [.alert, .sound]) { _, error in
+            center.requestAuthorization(options: [.alert]) { _, error in
                 if let error = error {
                     Ghostty.logger.error("Error while requesting notification authorization: \(error)")
                 }
@@ -1421,6 +1499,13 @@ extension Ghostty {
             case GHOSTTY_TARGET_SURFACE:
                 guard let surface = target.target.surface else { return }
                 guard let surfaceView = self.surfaceView(from: surface) else { return }
+
+                // Lostty Claude trace: a finished command means claude (if it
+                // ran here) is gone. Before the notify settings, which return early.
+                MainActor.assumeIsolated {
+                    ClaudeRuntime.shared.commandFinished(surfaceView.id)
+                    ClaudeUsageRuntime.shared.commandFinished(surfaceView.id)
+                }
 
                 // Determine if we even care about command finish notifications
                 guard let config = (NSApplication.shared.delegate as? AppDelegate)?.ghostty.config else { return }
@@ -1534,7 +1619,7 @@ extension Ghostty {
             case GHOSTTY_TARGET_SURFACE:
                 guard let surface = target.target.surface,
                     let surfaceView = self.surfaceView(from: surface),
-                    let controller = surfaceView.window?.windowController as? BaseTerminalController else { return }
+                    let controller = surfaceView.terminalController else { return }
 
                 controller.toggleBackgroundOpacity()
 
@@ -1599,6 +1684,12 @@ extension Ghostty {
                 guard let surfaceView = self.surfaceView(from: surface) else { return }
                 guard let title = String(cString: v.title!, encoding: .utf8) else { return }
                 surfaceView.setTitle(title)
+                // Lostty Claude trace: Claude's idle title ends an interrupted trace.
+                MainActor.assumeIsolated {
+                    ClaudeRuntime.shared.titleChanged(surfaceView.id, title: title)
+                    // Lostty Mobile: a Claude task title changed; phones re-list.
+                    SessionTitleSignal.shared.titleChanged(surfaceView.id, title: title)
+                }
 
             default:
                 assertionFailure()
@@ -1620,9 +1711,7 @@ extension Ghostty {
                 let titleOverride = title.isEmpty ? nil : title
                 guard let surface = target.target.surface else { return false }
                 guard let surfaceView = self.surfaceView(from: surface) else { return false }
-                guard let window = surfaceView.window,
-                      let controller = window.windowController as? BaseTerminalController
-                else { return false }
+                guard let controller = surfaceView.terminalController else { return false }
                 controller.titleOverride = titleOverride
                 return true
 
@@ -1678,7 +1767,8 @@ extension Ghostty {
                 switch target.tag {
                 case GHOSTTY_TARGET_APP:
                     guard let window = NSApp.mainWindow ?? NSApp.keyWindow,
-                          let controller = window.windowController as? BaseTerminalController
+                          let controller = (window.windowController as? BaseTerminalController)
+                            ?? (window.firstResponder as? Ghostty.SurfaceView)?.terminalController
                     else { return false }
                     controller.promptTabTitle()
                     return true
@@ -1686,9 +1776,7 @@ extension Ghostty {
                 case GHOSTTY_TARGET_SURFACE:
                     guard let surface = target.target.surface else { return false }
                     guard let surfaceView = self.surfaceView(from: surface) else { return false }
-                    guard let window = surfaceView.window,
-                          let controller = window.windowController as? BaseTerminalController
-                    else { return false }
+                    guard let controller = surfaceView.terminalController else { return false }
                     controller.promptTabTitle()
                     return true
 
@@ -1713,9 +1801,44 @@ extension Ghostty {
                 guard let surfaceView = self.surfaceView(from: surface) else { return }
                 guard let pwd = String(cString: v.pwd!, encoding: .utf8) else { return }
                 surfaceView.pwd = pwd
+                // Ghostty Skins: re-skin the pane for its new directory.
+                MainActor.assumeIsolated {
+                    SkinsRuntime.shared.pwdChanged(surfaceView, pwd: pwd)
+                    // Lostty: the last session keeps each pane's folder.
+                    LastSessionStore.shared.noteChange()
+                }
 
             default:
                 assertionFailure()
+            }
+        }
+
+        private static func userVarChanged(
+            _ app: ghostty_app_t,
+            target: ghostty_target_s,
+            v: ghostty_action_set_user_var_s) {
+            guard target.tag == GHOSTTY_TARGET_SURFACE,
+                  let surface = target.target.surface,
+                  let surfaceView = self.surfaceView(from: surface),
+                  let namePtr = v.name, let valuePtr = v.value,
+                  let sentName = String(cString: namePtr, encoding: .utf8),
+                  let value = String(cString: valuePtr, encoding: .utf8) else { return }
+            // Any program's output can set one: only the wex CLI's count.
+            guard let name = CommandSignature.handlerName(sentName, value: value, key: CommandSignature.key) else {
+                Ghostty.logger.debug("ignored an unsigned command from a terminal")
+                return
+            }
+            // Ghostty Skins: requests from the `skins` CLI arrive as a user var.
+            // Lostty Claude trace: hook reports arrive the same way, and
+            // so do the status line's usage report, `+ticket` reports and
+            // the canvas close check's answer.
+            MainActor.assumeIsolated {
+                SkinsRuntime.shared.userVarChanged(surfaceView, name: name, value: value)
+                ClaudeRuntime.shared.userVarChanged(surfaceView.id, name: name, value: value)
+                ClaudeUsageRuntime.shared.userVarChanged(surfaceView.id, name: name, value: value)
+                OrcaAgentUsage.shared.userVarChanged(name: name, value: value)
+                CanvasController.userVarChanged(surfaceView.id, name: name, value: value)
+                CanvasCloseCheck.shared.userVarChanged(surfaceView, name: name, value: value)
             }
         }
 
@@ -2136,6 +2259,13 @@ extension Ghostty {
                 guard let surface = target.target.surface else { return }
                 ghostty.reloadConfig(surface: surface, soft: v.soft)
 
+                // Ghostty Skins: a per-surface reload replaced this surface's
+                // config with the global one; put its skin back.
+                guard let surfaceView = self.surfaceView(from: surface) else { return }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { SkinsRuntime.shared.surfaceConfigReloaded(surfaceView) }
+                }
+
             default:
                 assertionFailure()
             }
@@ -2170,6 +2300,12 @@ extension Ghostty {
                     guard let app_ud = ghostty_app_userdata(app) else { return }
                     let ghostty = Unmanaged<App>.fromOpaque(app_ud).takeUnretainedValue()
                     ghostty.config = config
+
+                    // Ghostty Skins: an app-wide reload replaced every surface's
+                    // config; put skins back once this callback has returned.
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { SkinsRuntime.shared.ghosttyConfigReloaded() }
+                    }
 
                     return
 
@@ -2238,3 +2374,10 @@ extension Ghostty {
         #endif
     }
 }
+
+#if os(iOS)
+extension Notification.Name {
+    /// Lostty Mobile: a surface's program ended; `object` is its SurfaceView.
+    static let losttySurfaceClosed = Notification.Name("LosttySurfaceClosed")
+}
+#endif

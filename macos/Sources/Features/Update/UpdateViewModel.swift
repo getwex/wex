@@ -190,6 +190,14 @@ enum UpdateState: Equatable {
         return false
     }
 
+    /// Sparkle is installing and is about to quit Lostty to reopen it, so
+    /// the quit keeps every session (LosttyRestart). Not a background
+    /// install waiting for the user to quit: that one doesn't reopen.
+    var relaunchesAfterInstall: Bool {
+        if case .installing(let installing) = self { return !installing.isAutoUpdate }
+        return false
+    }
+
     /// This is true if we're in a state that can be force installed. 
     var isInstallable: Bool {
         switch self {
@@ -292,8 +300,7 @@ enum UpdateState: Equatable {
 
             // Check for semantic version (x.y.z)
             if let semver = Self.extractSemanticVersion(from: version) {
-                let slug = semver.replacingOccurrences(of: ".", with: "-")
-                if let url = URL(string: "https://ghostty.org/docs/install/release-notes/\(slug)") {
+                if let url = URL(string: "https://github.com/getwex/wex/releases/tag/v\(semver)") {
                     self = .tagged(url)
                     return
                 }
@@ -305,9 +312,9 @@ enum UpdateState: Equatable {
             }
 
             if let currentHash = currentCommit, !currentHash.isEmpty,
-               let url = URL(string: "https://github.com/ghostty-org/ghostty/compare/\(currentHash)...\(newHash)") {
+               let url = URL(string: "https://github.com/getwex/wex/compare/\(currentHash)...\(newHash)") {
                 self = .compareTip(url)
-            } else if let url = URL(string: "https://github.com/ghostty-org/ghostty/commit/\(newHash)") {
+            } else if let url = URL(string: "https://github.com/getwex/wex/commit/\(newHash)") {
                 self = .commit(url)
             } else {
                 return nil
@@ -315,7 +322,7 @@ enum UpdateState: Equatable {
         }
 
         private static func extractSemanticVersion(from version: String) -> String? {
-            let pattern = #"^\d+\.\d+\.\d+$"#
+            let pattern = #"^\d+\.\d+(\.\d+)?$"#
             if version.range(of: pattern, options: .regularExpression) != nil {
                 return version
             }
@@ -368,5 +375,8 @@ enum UpdateState: Equatable {
         var isAutoUpdate = false
         let retryTerminatingApplication: () -> Void
         let dismiss: () -> Void
+        /// Lostty: the update a background install waits to put in, for
+        /// the What's New card.
+        var appcastItem: SUAppcastItem?
     }
 }

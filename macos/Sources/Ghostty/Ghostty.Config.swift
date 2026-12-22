@@ -64,6 +64,8 @@ extension Ghostty {
             // We only do this on macOS because other Apple platforms do not have the
             // same filesystem concept.
 #if os(macOS)
+            // Lostty: the window style's colors, under the user's config.
+            LosttyWindowStyle.loadBaseConfig(cfg)
             if let path {
                 ghostty_config_load_file(cfg, path)
             } else {
@@ -77,6 +79,8 @@ extension Ghostty {
             }
 
             ghostty_config_load_recursive_files(cfg)
+            // Lostty: the window style's rows, over the user's config.
+            LosttyWindowStyle.loadOverrideConfig(cfg)
 #endif
 
             // TODO: we'd probably do some config loading here... for now we'd
@@ -216,6 +220,16 @@ extension Ghostty {
             let key = "window-save-state"
             guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return "" }
             guard let ptr = v else { return "" }
+            return String(cString: ptr)
+        }
+
+        /// `confirm-close-surface`: "true", "false" or "always".
+        var confirmCloseSurface: String {
+            guard let config = self.config else { return "true" }
+            var v: UnsafePointer<Int8>?
+            let key = "confirm-close-surface"
+            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return "true" }
+            guard let ptr = v else { return "true" }
             return String(cString: ptr)
         }
 
@@ -392,61 +406,6 @@ extension Ghostty {
             let key = "macos-window-shadow"
             _ = ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8)))
             return v
-        }
-
-        var macosIcon: MacOSIcon {
-            let defaultValue = MacOSIcon.official
-            guard let config = self.config else { return defaultValue }
-            var v: UnsafePointer<Int8>?
-            let key = "macos-icon"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return defaultValue }
-            guard let ptr = v else { return defaultValue }
-            let str = String(cString: ptr)
-            return MacOSIcon(rawValue: str) ?? defaultValue
-        }
-
-        var macosCustomIcon: String {
-            #if os(macOS)
-            let defaultValue = NSString("~/.config/ghostty/Ghostty.icns").expandingTildeInPath
-            guard let config = self.config else { return defaultValue }
-            var v: UnsafePointer<Int8>?
-            let key = "macos-custom-icon"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return defaultValue }
-            guard let ptr = v else { return defaultValue }
-            guard let path = NSString(utf8String: ptr) else { return defaultValue }
-            return path.expandingTildeInPath
-            #else
-            return ""
-            #endif
-        }
-
-        var macosIconFrame: MacOSIconFrame {
-            let defaultValue = MacOSIconFrame.aluminum
-            guard let config = self.config else { return defaultValue }
-            var v: UnsafePointer<Int8>?
-            let key = "macos-icon-frame"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return defaultValue }
-            guard let ptr = v else { return defaultValue }
-            let str = String(cString: ptr)
-            return MacOSIconFrame(rawValue: str) ?? defaultValue
-        }
-
-        var macosIconGhostColor: OSColor? {
-            guard let config = self.config else { return nil }
-            var v: ghostty_config_color_s = .init()
-            let key = "macos-icon-ghost-color"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return nil }
-            return .init(ghostty: v)
-        }
-
-        var macosIconScreenColor: [OSColor]? {
-            guard let config = self.config else { return nil }
-            var v: ghostty_config_color_list_s = .init()
-            let key = "macos-icon-screen-color"
-            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return nil }
-            guard v.len > 0 else { return nil }
-            let buffer = UnsafeBufferPointer(start: v.colors, count: v.len)
-            return buffer.map { .init(ghostty: $0) }
         }
 
         var macosHidden: MacHidden {

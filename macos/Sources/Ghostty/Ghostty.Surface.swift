@@ -12,6 +12,11 @@ extension Ghostty {
     final class Surface: Sendable {
         private let surface: ghostty_surface_t
 
+        /// Lostty Mobile: an object the C surface's callbacks point at
+        /// (a remote surface's IO). The surface is freed later on the main
+        /// actor, and its IO thread may call back until then.
+        nonisolated(unsafe) var keepAlive: AnyObject?
+
         /// Read the underlying C value for this surface. This is unsafe because the value will be
         /// freed when the Surface class is deinitialized.
         var unsafeCValue: ghostty_surface_t {
@@ -30,8 +35,10 @@ extension Ghostty {
             // We can't wait for the task to succeed so this will happen sometime
             // but that's okay.
             let surface = self.surface
+            let keepAlive = self.keepAlive
             Task.detached { @MainActor in
                 ghostty_surface_free(surface)
+                withExtendedLifetime(keepAlive) {}
             }
         }
 
@@ -45,6 +52,20 @@ extension Ghostty {
             text.withCString { ptr in
                 // len includes the null terminator so we do len - 1
                 ghostty_surface_text(surface, ptr, UInt(len - 1))
+            }
+        }
+
+        /// Paste text into the terminal as if it came from the clipboard. Unlike `sendText`, this
+        /// honors paste protection, so unsafe text (e.g. containing newlines) prompts for
+        /// confirmation first. Use this for text from external sources such as drag and drop.
+        @MainActor
+        func pasteText(_ text: String) {
+            let len = text.utf8CString.count
+            if len <= 1 { return }
+
+            text.withCString { ptr in
+                // len includes the null terminator so we do len - 1
+                ghostty_surface_paste_text(surface, ptr, UInt(len - 1))
             }
         }
 

@@ -367,6 +367,12 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         return c
     }
 
+    /// Lostty Canvas: this window's panes, splits and all, become a card on
+    /// the canvas and the window closes; nothing restarts.
+    func moveToCanvas() {
+        CanvasImport.move(ghostty, [self])
+    }
+
     static func newTab(
         _ ghostty: Ghostty.App,
         from parent: NSWindow? = nil,
@@ -596,6 +602,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // Call this last in case it uses any of the properties above.
         window.syncAppearance(surfaceConfig)
         terminalViewContainer?.ghosttyConfigDidChange(ghostty.config, preferredBackgroundColor: window.preferredBackgroundColor)
+
+        // Lostty: the extensions sidebar matches the title bar's color.
+        window.extensionSidebarModel.chromeColor = window.preferredBackgroundColor.map(LosttyWindowStyle.bar(over:))
+        window.extensionSidebarModel.paneColor = window.preferredBackgroundColor
     }
 
     /// Adjusts the given frame for the configured window position.
@@ -1013,6 +1023,16 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         super.windowDidLoad()
         guard let window else { return }
 
+        // Lostty: closing a sidebar app hands keyboard focus back to the pane.
+        (window as? TerminalWindow)?.extensionSidebarModel.focusTerminal = { [weak self] in
+            if let surface = self?.focusedSurface { Ghostty.moveFocus(to: surface) }
+        }
+        // Lostty: the window grows for the strip of background tasks.
+        (window as? TerminalWindow)?.extensionSidebarModel.resizeForTasks = { [weak window] delta in
+            guard let window else { return false }
+            return PaneTaskStrip.resize(window, by: delta)
+        }
+
         // I copy this because we may change the source in the future but also because
         // I regularly audit our codebase for "ghostty.config" access because generally
         // you shouldn't use it. Its safe in this case because for a new window we should
@@ -1036,7 +1056,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         // Initialize our content view to the SwiftUI root
         let container = TerminalViewContainer {
-            TerminalView(ghostty: ghostty, viewModel: self, delegate: self)
+            TerminalView(
+                ghostty: ghostty, viewModel: self, delegate: self,
+                extensionSidebar: (window as? TerminalWindow)?.extensionSidebarModel)
         }
 
         // Set the initial content size on the container so that

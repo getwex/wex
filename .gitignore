@@ -10,6 +10,10 @@
 zig-cache/
 .zig-cache/
 zig-out/
+# macos/engine.sh, while it swaps an engine in
+zig-out.old/
+zig-out.taking/
+macos/GhosttyKit.taking/
 /build.zig.zon.bak
 /result*
 /.nixos-test-history
@@ -26,3 +30,35 @@ glad.zip
 
 vgcore.*
 
+
+# Lostty Mobile: LosttyRemote package build output
+macos/LosttyRemote/.build/
+macos/LosttyRemote/.swiftpm/
+
+# LLVM coverage output: a coverage-instrumented Lostty writes one into
+# whatever directory its Claude hooks run in.
+*.profraw
+
+# pstack run state: orchestrate folders and decision trails stay local.
+/orchestrate/
+/.audit/
+mods/*/tsconfig.json
+
+/docs/superpowers/
+/pending-deletions.md
+/design-handoff/
+
+# Agents' own files, and what Wex keeps beside an artifact page: private notes,
+# drafts and traces. Never force-add these (.wex/team/rules/git.md).
+.claude/worktrees/
+.claude/settings.local.json
+.superpowers/
+.wex/handoff/
+/launch-drafts/
+*.notes.json
+*.drafts.json
+*.approvals.json
+*.agent.json
+*.trace.jsonl
+*.trace/
+*.good/

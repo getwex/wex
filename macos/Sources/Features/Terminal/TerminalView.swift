@@ -47,6 +47,14 @@ struct TerminalView<ViewModel: TerminalViewModel>: View {
     // An optional delegate to receive information about terminal changes.
     weak var delegate: (any TerminalViewDelegate)?
 
+    /// Lostty: the window's extensions sidebar. Nil where there is none
+    /// (e.g. the Quick Terminal).
+    var extensionSidebar: ExtensionSidebarModel?
+
+    /// Lostty: the What's New card; off on a canvas card (the canvas window
+    /// is not one of the windows it greets).
+    var showsWhatsNew = true
+
     /// The most recently focused surface, equal to `focusedSurface` when it is non-nil.
     @State private var lastFocusedSurface: Weak<Ghostty.SurfaceView>?
 
@@ -72,40 +80,16 @@ struct TerminalView<ViewModel: TerminalViewModel>: View {
             ErrorView()
         case .ready:
             ZStack {
-                VStack(spacing: 0) {
-                    // If we're running in debug mode we show a warning so that users
-                    // know that performance will be degraded.
-                    if Ghostty.info.mode == GHOSTTY_BUILD_MODE_DEBUG || Ghostty.info.mode == GHOSTTY_BUILD_MODE_RELEASE_SAFE {
-                        DebugBuildWarningView()
-                    }
-
-                    TerminalSplitTreeView(
-                        tree: viewModel.surfaceTree,
-                        action: { delegate?.performSplitAction($0) })
-                        .environmentObject(ghostty)
-                        .ghosttyLastFocusedSurface(lastFocusedSurface)
-                        .focused($focused)
-                        .onAppear { self.focused = true }
-                        .onChange(of: focusedSurface) { newValue in
-                            // We want to keep track of our last focused surface so even if
-                            // we lose focus we keep this set to the last non-nil value.
-                            if newValue != nil {
-                                lastFocusedSurface = .init(newValue)
-                                self.delegate?.focusedSurfaceDidChange(to: newValue)
-                            }
-                        }
-                        .onChange(of: pwdURL) { newValue in
-                            self.delegate?.pwdDidChange(to: newValue)
-                        }
-                        .onChange(of: cellSize) { newValue in
-                            guard let size = newValue else { return }
-                            self.delegate?.cellSizeDidChange(to: size)
-                        }
-                        .frame(idealWidth: lastFocusedSurface?.value?.initialSize?.width,
-                               idealHeight: lastFocusedSurface?.value?.initialSize?.height)
+                if let extensionSidebar {
+                    ExtensionSidebarLayout(model: extensionSidebar) { terminalContent }
+                } else {
+                    terminalContent
                 }
-                // Ignore safe area to extend up in to the titlebar region if we have the "hidden" titlebar style
-                .ignoresSafeArea(.container, edges: ghostty.config.macosTitlebarStyle == .hidden ? .top : [])
+
+                // Lostty: a new window's "what's it for?", over it all.
+                if let extensionSidebar {
+                    NewWindowPromptOverlay(sidebar: extensionSidebar)
+                }
 
                 if let surfaceView = lastFocusedSurface?.value {
                     TerminalCommandPaletteView(
@@ -121,9 +105,57 @@ struct TerminalView<ViewModel: TerminalViewModel>: View {
                 if viewModel.updateOverlayIsVisible {
                     UpdateOverlay()
                 }
+
+                // Lostty: what's new, or a new build ready to restart into.
+                if let extensionSidebar, showsWhatsNew {
+                    WhatsNewOverlay(window: ObjectIdentifier(extensionSidebar))
+                }
             }
             .frame(maxWidth: .greatestFiniteMagnitude, maxHeight: .greatestFiniteMagnitude)
+            .coordinateSpace(name: NewWindowPromptOverlay.space)
         }
+    }
+
+    /// The terminal splits, with the debug-build banner above them.
+    private var terminalContent: some View {
+        VStack(spacing: 0) {
+            // If we're running in debug mode we show a warning so that users
+            // know that performance will be degraded.
+            if Ghostty.info.mode == GHOSTTY_BUILD_MODE_DEBUG || Ghostty.info.mode == GHOSTTY_BUILD_MODE_RELEASE_SAFE {
+                // Lostty: off unless LosttyShowsDebugBanner is set; it
+                // crowds the canvas's cards.
+                if UserDefaults.standard.bool(forKey: "LosttyShowsDebugBanner") {
+                    DebugBuildWarningView()
+                }
+            }
+
+            TerminalSplitTreeView(
+                tree: viewModel.surfaceTree,
+                action: { delegate?.performSplitAction($0) })
+                .environmentObject(ghostty)
+                .ghosttyLastFocusedSurface(lastFocusedSurface)
+                .focused($focused)
+                .onAppear { self.focused = true }
+                .onChange(of: focusedSurface) { newValue in
+                    // We want to keep track of our last focused surface so even if
+                    // we lose focus we keep this set to the last non-nil value.
+                    if newValue != nil {
+                        lastFocusedSurface = .init(newValue)
+                        self.delegate?.focusedSurfaceDidChange(to: newValue)
+                    }
+                }
+                .onChange(of: pwdURL) { newValue in
+                    self.delegate?.pwdDidChange(to: newValue)
+                }
+                .onChange(of: cellSize) { newValue in
+                    guard let size = newValue else { return }
+                    self.delegate?.cellSizeDidChange(to: size)
+                }
+                .frame(idealWidth: lastFocusedSurface?.value?.initialSize?.width,
+                       idealHeight: lastFocusedSurface?.value?.initialSize?.height)
+        }
+        // Ignore safe area to extend up in to the titlebar region if we have the "hidden" titlebar style
+        .ignoresSafeArea(.container, edges: ghostty.config.macosTitlebarStyle == .hidden ? .top : [])
     }
 }
 
@@ -154,11 +186,11 @@ struct DebugBuildWarningView: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundColor(.yellow)
 
-            Text("You're running a debug build of Ghostty! Performance will be degraded.")
+            Text("You're running a debug build of Wex! Performance will be degraded.")
                 .padding(.all, 8)
                 .popover(isPresented: $isPopover, arrowEdge: .bottom) {
                     Text("""
-                    Debug builds of Ghostty are very slow and you may experience
+                    Debug builds of Wex are very slow and you may experience
                     performance problems. Debug builds are only recommended during
                     development.
                     """)
@@ -171,10 +203,29 @@ struct DebugBuildWarningView: View {
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Debug build warning")
-        .accessibilityValue("Debug builds of Ghostty are very slow and you may experience performance problems. Debug builds are only recommended during development.")
+        .accessibilityValue("Debug builds of Wex are very slow and you may experience performance problems. Debug builds are only recommended during development.")
         .accessibilityAddTraits(.isStaticText)
         .onTapGesture {
             isPopover = true
+        }
+    }
+}
+
+/// Wex (experiment): the shell in a box like the Monitor's: its own background out to a border with
+/// round corners, and a margin of the card's background around it.
+struct WexShellBox: ViewModifier {
+    static var on: Bool { LosttyWindowStyle.isMockup }
+    static let radius: CGFloat = 9
+    static let margin: CGFloat = 10
+
+    func body(content: Content) -> some View {
+        if Self.on {
+            content
+                .clipShape(RoundedRectangle(cornerRadius: Self.radius))
+                .overlay(RoundedRectangle(cornerRadius: Self.radius).strokeBorder(WexTheme.rowRule).allowsHitTesting(false))
+                .padding(Self.margin)
+        } else {
+            content
         }
     }
 }

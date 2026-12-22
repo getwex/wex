@@ -13,6 +13,13 @@ extension Ghostty {
         /// Unique ID per surface
         let id: UUID
 
+        /// Lostty Mobile: true when this pane's shell runs in a session on
+        /// Lostty's tmux. A constant so `deinit` can read it.
+        let inTmuxSession: Bool
+
+        /// Lostty Mobile: the remote IO of a remote pane (see Ghostty.RemoteIO).
+        private let remoteIO: Ghostty.RemoteIO?
+
         // The current title of the surface as defined by the pty. This can be
         // changed with escape codes. This is public because the callbacks go
         // to the app level and it is set from there.
@@ -173,7 +180,17 @@ extension Ghostty {
         // exit safely.
         var needsConfirmQuit: Bool {
             guard let surface = self.surface else { return false }
-            return ghostty_surface_needs_confirm_quit(surface)
+            // Lostty Mobile: closing a remote pane only closes the viewer.
+            if remoteIO != nil { return false }
+            let core = ghostty_surface_needs_confirm_quit(surface)
+            // Lostty Mobile: tmux draws in the alternate screen, where the
+            // core never sees a prompt and always asks. Ask tmux what the
+            // pane runs instead.
+            guard core, inTmuxSession, !readonly,
+                  (NSApp.delegate as? AppDelegate)?.ghostty.config.confirmCloseSurface != "always"
+            else { return core }
+            let pid = ProcessInfo.processInfo.processIdentifier
+            return TmuxClient().isBusy(surface: id, ownedBy: pid) ?? core
         }
 
         // Returns true if the process in this surface has exited.
@@ -210,6 +227,15 @@ extension Ghostty {
         var surface: ghostty_surface_t? {
             surfaceModel?.unsafeCValue
         }
+
+        /// Lostty: frees the engine's surface (ending its shell) while this
+        /// view lives on. The engine may message a surface until it's freed,
+        /// through this view, so a view dropped first can be messaged dead;
+        /// a caller retiring a pane outside the split tree's own closing
+        /// calls this, then holds the view a moment longer.
+        func releaseSurface() {
+            surfaceModel = nil
+        }
         /// Current scrollbar state, cached here for persistence across rebuilds
         /// of the SwiftUI view hierarchy, for example when changing splits
         var scrollbar: Ghostty.Action.Scrollbar?
@@ -243,6 +269,9 @@ extension Ghostty {
         // by the user, this is set to the prior value (which may be empty, but non-nil).
         private var titleFromTerminal: String?
 
+        /// Wex: the user set this terminal's title (Change Title…), so the terminal can't change it.
+        var hasUserSetTitle: Bool { titleFromTerminal != nil }
+
         // The cached contents of the screen.
         private(set) var cachedScreenContents: CachedValue<String>
         private(set) var cachedVisibleContents: CachedValue<String>
@@ -256,6 +285,19 @@ extension Ghostty {
         init(_ app: ghostty_app_t, baseConfig: SurfaceConfiguration? = nil, uuid: UUID? = nil) {
             self.markedText = NSMutableAttributedString()
             self.id = uuid ?? .init()
+
+            // Lostty Mobile: the pane's shell lives in its own session on
+            // Lostty's tmux, so it outlives the window and can be opened
+            // from the phone. Decided before super.init (deinit reads it).
+            // Not in the test host: its sessions would outlive it on the
+            // user's live server, for their Lostty to offer back.
+            self.remoteIO = baseConfig?.remoteIO
+            let tmuxLaunch = baseConfig?.remoteIO != nil ? nil : SessionLaunch.command(
+                existing: baseConfig?.command,
+                binary: Bundle.main.executableURL?.path,
+                disabled: UserDefaults.ghostty.bool(forKey: TmuxConstants.disabledDefaultsKey)
+                    || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil)
+            self.inTmuxSession = SessionLaunch.isLauncher(tmuxLaunch ?? baseConfig?.command)
 
             // Our initial config always is our application wide config.
             if let appDelegate = NSApplication.shared.delegate as? AppDelegate {
@@ -320,7 +362,7 @@ extension Ghostty {
             // Set a timer to show the ghost emoji after 500ms if no title is set
             titleFallbackTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in
                 if let self = self, self.title.isEmpty {
-                    self.title = "👻"
+                    self.title = "Wex"
                 }
             }
 
@@ -390,7 +432,35 @@ extension Ghostty {
             ) { [weak self] event in self?.localEventHandler(event) }
 
             // Setup our surface. This will also initialize all the terminal IO.
-            let surface_cfg = baseConfig ?? SurfaceConfiguration()
+            var surface_cfg = baseConfig ?? SurfaceConfiguration()
+            // Ghostty Skins: lets the `skins` CLI find this pane in catalog.json.
+            surface_cfg.environmentVariables[SkinsConstants.surfaceEnvKey] = id.uuidString
+            // Lostty Claude trace: Claude Code hooks check these to know
+            // they run inside Lostty and where the Lostty binary is.
+            surface_cfg.environmentVariables[ClaudeConstants.surfaceEnvKey] = id.uuidString
+            if let bin = Bundle.main.executableURL?.path {
+                surface_cfg.environmentVariables[ClaudeConstants.binEnvKey] = bin
+            }
+            // Prompt sharpener and turn view: Claude Code in this pane loads
+            // Lostty's mods.
+            if !Sharpener.modPaths.isEmpty {
+                surface_cfg.environmentVariables[Sharpener.pluginDirsKey] = Sharpener.pluginDirs(
+                    existing: surface_cfg.environmentVariables[Sharpener.pluginDirsKey]
+                        ?? ProcessInfo.processInfo.environment[Sharpener.pluginDirsKey],
+                    mods: Sharpener.modPaths)
+            }
+            // Lostty Guard: `+guard` asks this app's socket, not another build's.
+            if AgentCoordination.isOn {
+                surface_cfg.environmentVariables[GuardServer.envKey] = GuardServer.appPath.path
+            }
+            // Lostty Mobile: the launcher tags the pane's session with this pid.
+            surface_cfg.environmentVariables[TmuxConstants.appPIDEnvKey] =
+                String(ProcessInfo.processInfo.processIdentifier)
+            // Wex rename: every LOSTTY_X above also goes out as WEX_X.
+            surface_cfg.environmentVariables = PaneEnvironment.withBothNames(surface_cfg.environmentVariables)
+            if let tmuxLaunch {
+                surface_cfg.command = tmuxLaunch
+            }
             let surface = surface_cfg.withCValue(view: self) { surface_cfg_c in
                 ghostty_surface_new(app, &surface_cfg_c)
             }
@@ -399,6 +469,13 @@ extension Ghostty {
                 return
             }
             self.surfaceModel = Ghostty.Surface(cSurface: surface)
+
+            // Lostty Mobile: a remote pane starts its session now that the
+            // surface exists, and its IO lives until the surface is freed.
+            if let remoteIO {
+                surfaceModel?.keepAlive = remoteIO
+                remoteIO.attach(to: surface)
+            }
 
             // Setup our tracking area so we get mouse moved events
             updateTrackingAreas()
@@ -412,6 +489,31 @@ extension Ghostty {
         }
 
         deinit {
+            // Lostty Claude trace: forget this pane's trace phase, usage and conversation.
+            let closedID = id
+            Task { @MainActor in
+                ClaudeRuntime.shared.surfaceClosed(closedID)
+                ClaudeUsageRuntime.shared.surfaceClosed(closedID)
+                SessionTitleSignal.shared.surfaceClosed(closedID)
+                TurnObserver.shared.surfaceClosed(closedID)
+                RecapTitles.shared.forget(closedID)
+            }
+
+            // Lostty Mobile: a remote pane closes its channel; the session
+            // keeps running on the Mac.
+            remoteIO?.detach()
+
+            // Lostty Mobile: closing a pane ends its tmux session, as
+            // closing a plain terminal ends its shell. Lostty: then its
+            // worktree goes, if Lostty made it and nothing in it is lost.
+            let tmux = inTmuxSession
+            let folder = pwd
+            Task.detached(priority: .utility) {
+                if tmux { TmuxClient().endSessions(showing: closedID, ownedBy: ProcessInfo.processInfo.processIdentifier) }
+                guard let folder, case .kept(let branch, let reason) = WorktreeCleanup.terminalClosed(pwd: folder) else { return }
+                await MainActor.run { LosttyNotifications.shared.postKeptWorktree(branch: branch, folder: folder, reason: reason) }
+            }
+
             // Remove all of our notificationcenter subscriptions
             let center = NotificationCenter.default
             center.removeObserver(self)
@@ -442,6 +544,10 @@ extension Ghostty {
             guard let surface = self.surface else { return }
             guard self.focused != focused else { return }
             self.focused = focused
+
+            // Lostty Claude trace: focusing a waiting pane dismisses "Ready for response".
+            let paneID = id
+            MainActor.assumeIsolated { ClaudeRuntime.shared.focusChanged(paneID, focused: focused) }
 
             // If we lost our focus then remove the mouse event suppression so
             // our mouse release event leaving the surface can properly be
@@ -476,6 +582,17 @@ extension Ghostty {
         }
 
         func sizeDidChange(_ size: CGSize) {
+            // Lostty Canvas: mid-zoom or mid-drag, keep the size for when it
+            // settles.
+            if canvasZoomInFlight || canvasResizeHeld {
+                contentSize = size
+                return
+            }
+            if canvasZoom != nil {
+                contentSize = size
+                canvasSetSize()
+                return
+            }
             // Ghostty wants to know the actual framebuffer size... It is very important
             // here that we use "size" and NOT the view frame. If we're in the middle of
             // an animation (i.e. a fullscreen animation), the frame will not yet be updated.
@@ -503,57 +620,70 @@ extension Ghostty {
         }
 
         func setCursorShape(_ shape: ghostty_action_mouse_shape_e) {
+            let style: CursorStyle
             switch shape {
             case GHOSTTY_MOUSE_SHAPE_DEFAULT:
-                pointerStyle = .default
+                style = .default
 
             case GHOSTTY_MOUSE_SHAPE_TEXT:
-                pointerStyle = .horizontalText
+                style = .horizontalText
 
             case GHOSTTY_MOUSE_SHAPE_GRAB:
-                pointerStyle = .grabIdle
+                style = .grabIdle
 
             case GHOSTTY_MOUSE_SHAPE_GRABBING:
-                pointerStyle = .grabActive
+                style = .grabActive
 
             case GHOSTTY_MOUSE_SHAPE_POINTER:
-                pointerStyle = .link
+                style = .link
 
             case GHOSTTY_MOUSE_SHAPE_W_RESIZE:
-                pointerStyle = .resizeLeft
+                style = .resizeLeft
 
             case GHOSTTY_MOUSE_SHAPE_E_RESIZE:
-                pointerStyle = .resizeRight
+                style = .resizeRight
 
             case GHOSTTY_MOUSE_SHAPE_N_RESIZE:
-                pointerStyle = .resizeUp
+                style = .resizeUp
 
             case GHOSTTY_MOUSE_SHAPE_S_RESIZE:
-                pointerStyle = .resizeDown
+                style = .resizeDown
 
             case GHOSTTY_MOUSE_SHAPE_NS_RESIZE:
-                pointerStyle = .resizeUpDown
+                style = .resizeUpDown
 
             case GHOSTTY_MOUSE_SHAPE_EW_RESIZE:
-                pointerStyle = .resizeLeftRight
+                style = .resizeLeftRight
 
             case GHOSTTY_MOUSE_SHAPE_VERTICAL_TEXT:
-                pointerStyle = .verticalText
+                style = .verticalText
 
             case GHOSTTY_MOUSE_SHAPE_CONTEXT_MENU:
-                pointerStyle = .contextMenu
+                style = .contextMenu
 
             case GHOSTTY_MOUSE_SHAPE_CROSSHAIR:
-                pointerStyle = .crosshair
+                style = .crosshair
 
             case GHOSTTY_MOUSE_SHAPE_NOT_ALLOWED:
-                pointerStyle = .operationNotAllowed
+                style = .operationNotAllowed
 
             default:
                 // We ignore unknown shapes.
                 return
             }
+            // tmux turns mouse reporting off and on in bursts, flipping the
+            // shape back and forth: only where a burst ends up is published.
+            let coalescing = pendingPointerStyle != nil
+            pendingPointerStyle = style
+            guard !coalescing else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let style = pendingPointerStyle else { return }
+                pendingPointerStyle = nil
+                if pointerStyle != style { pointerStyle = style }
+            }
         }
+
+        private var pendingPointerStyle: CursorStyle?
 
         func setCursorVisibility(_ visible: Bool) {
             cursorVisible = visible
@@ -596,7 +726,7 @@ extension Ghostty {
                     // Empty means that user wants the title to be set automatically
                     // We also need to reload the config for the "title" property to be
                     // used again by this tab.
-                    let prevTitle = titleFromTerminal ?? "👻"
+                    let prevTitle = titleFromTerminal ?? "Wex"
                     titleFromTerminal = nil
                     setTitle(prevTitle)
                 } else {
@@ -660,6 +790,11 @@ extension Ghostty {
             // The clicked location in this window should be this view.
             let location = convert(event.locationInWindow, from: nil)
             guard hitTest(location) == self else { return event }
+            // Lostty: not on the part of a lowered pane cut off under the bottom bar.
+            guard visibleRect.contains(location) else { return event }
+            // Lostty Canvas: a card in front covering this pane takes the click.
+            guard isUncoveredByCards(at: event.locationInWindow) else { return event }
+            PaneSleep.shared.wake(id)
 
             // We always assume that we're resetting our mouse suppression
             // unless we see the specific scenario below to set it.
@@ -841,6 +976,9 @@ extension Ghostty {
 
         override func viewDidChangeBackingProperties() {
             super.viewDidChangeBackingProperties()
+            // Lostty Canvas: mid-zoom the compositor scales the old pixels;
+            // canvasZoomDidSettle catches up.
+            guard !canvasZoomInFlight, !canvasResizeHeld else { return }
 
             // The Core Animation compositing engine uses the layer's contentsScale property
             // to determine whether to scale its contents during compositing. When the window
@@ -865,6 +1003,11 @@ extension Ghostty {
 
             guard let surface = self.surface else { return }
 
+            if canvasZoom != nil {
+                canvasSetSize()
+                return
+            }
+
             // Detect our X/Y scale factor so we can update our surface
             let fbFrame = self.convertToBacking(self.frame)
             let xScale = fbFrame.size.width / self.frame.size.width
@@ -874,6 +1017,50 @@ extension Ghostty {
             // When our scale factor changes, so does our fb size so we send that too
             let scaledSize = self.convertToBacking(contentSize)
             setSurfaceSize(width: UInt32(scaledSize.width), height: UInt32(scaledSize.height))
+        }
+
+        /// Lostty Canvas: true while the canvas's zoom is changing (a pinch):
+        /// the pane keeps its pixels and grid until the zoom settles.
+        var canvasZoomInFlight = false
+
+        /// Lostty Canvas: true while its card's edge or a split divider in it
+        /// is dragged: the pane keeps its grid, its pixels pinned top-left,
+        /// and resizes once on release. (Each resize can leave a copy of the
+        /// shell's prompt in tmux's history.)
+        var canvasResizeHeld = false {
+            didSet { if oldValue, !canvasResizeHeld { sizeDidChange(contentSize) } }
+        }
+
+        /// Lostty Canvas: the canvas when this pane is on a card.
+        private var canvasScrollView: CanvasScrollView? {
+            var view = superview
+            while let next = view {
+                if let canvas = next as? CanvasScrollView { return canvas }
+                view = next.superview
+            }
+            return nil
+        }
+
+        /// Lostty Canvas: the canvas's zoom when this pane is on a card.
+        private var canvasZoom: CGFloat? { canvasScrollView?.magnification }
+
+        /// Lostty Canvas: on a card the pane draws at its 100% pixels at
+        /// every zoom, and the canvas scales the picture: text, skin and
+        /// texture grow and shrink together, and zooming never resizes the
+        /// terminal. (Zoomed past 100% the text is softer.)
+        private func canvasSetSize() {
+            guard let surface, let window, contentSize.width > 0, contentSize.height > 0 else { return }
+            let base = window.backingScaleFactor
+            ghostty_surface_set_content_scale(surface, base, base)
+            setSurfaceSize(width: UInt32(contentSize.width * base), height: UInt32(contentSize.height * base))
+        }
+
+        /// Lostty Canvas: the canvas's zoom settled: catch up on anything
+        /// held while it moved (still drawn at 100%, `canvasSetSize`).
+        func canvasZoomDidSettle(_ zoom: CGFloat) {
+            canvasZoomInFlight = false
+            guard window != nil, frame.width > 0, frame.height > 0 else { return }
+            viewDidChangeBackingProperties()
         }
 
         override func mouseDown(with event: NSEvent) {
@@ -1010,7 +1197,7 @@ extension Ghostty {
 
             // Handle focus-follows-mouse
             if let window,
-               let controller = window.windowController as? BaseTerminalController,
+               let controller = terminalController,
                !controller.commandPaletteIsShowing,
                window.isKeyWindow &&
                     !self.focused &&
@@ -1031,8 +1218,41 @@ extension Ghostty {
             self.mouseMoved(with: event)
         }
 
+        /// Lostty: the engine drops a scroll it thinks is outside the pane, and
+        /// it last heard of the pointer when it moved. The canvas can bring a pane
+        /// under a still pointer, or a glide outlast the pointer's stay, so a
+        /// scroll says where it is, kept inside the pane.
+        private func placeMouseForScroll(_ event: NSEvent) {
+            if let known = mouseLocationInSurface, bounds.contains(known) { return }
+            guard let surfaceModel, let window else { return }
+            // An event with no window has its place on the screen.
+            let place = event.window == nil ? window.convertPoint(fromScreen: event.locationInWindow) : event.locationInWindow
+            let pos = convert(place, from: nil)
+            surfaceModel.sendMousePos(.init(
+                x: min(max(pos.x, 1), max(bounds.width - 1, 1)),
+                y: min(max(bounds.height - pos.y, 1), max(bounds.height - 1, 1)),
+                mods: .init(nsFlags: event.modifierFlags)))
+        }
+
         override func scrollWheel(with event: NSEvent) {
+            // Lostty Canvas: scrolling over the focused pane on a card scrolls
+            // it, and over any other pane pans the canvas; ⌥ swaps the two,
+            // ⌃ or ⌘ zooms the canvas over any pane, and a scroll soon after the
+            // canvas panned pans it on, unless a click came between. Decided as the scroll starts
+            // (CanvasScrollView.scrollingPane).
+            if let canvas = canvasScrollView {
+                if CanvasScrollView.startsScroll(event) {
+                    let focused = window?.firstResponder === self || canvas.focusedPane?() === self
+                    canvas.scrollingPane = canvas.claims(event, focused: focused) ? self : nil
+                    canvas.scrollingList = nil
+                }
+                if canvas.scrollingPane !== self {
+                    canvas.scrollWheel(with: event)
+                    return
+                }
+            }
             guard let surfaceModel else { return }
+            placeMouseForScroll(event)
 
             var x = event.scrollingDeltaX
             var y = event.scrollingDeltaY
@@ -1081,7 +1301,7 @@ extension Ghostty {
             }
 
             // On any keyDown event we unset our bell state
-            bell = false
+            if bell { bell = false }
 
             // We need to translate the mods (maybe) to handle configs such as option-as-alt
             let translationModsGhostty = Ghostty.eventModifierFlags(
@@ -1675,11 +1895,12 @@ extension Ghostty {
 
         /// Show a user notification and associate it with this surface
         func showUserNotification(title: String, body: String, requireFocus: Bool = true) {
+            // Lostty: muted in Lostty Settings.
+            guard !NotificationPreferences.isMuted else { return }
             let content = UNMutableNotificationContent()
             content.title = title
             content.subtitle = self.title
             content.body = body
-            content.sound = UNNotificationSound.default
             content.categoryIdentifier = Ghostty.userNotificationCategory
             content.userInfo = [
                 "surface": self.id.uuidString,
@@ -2182,10 +2403,10 @@ extension Ghostty.SurfaceView {
 
         if let content {
             DispatchQueue.main.async {
-                self.insertText(
-                    content,
-                    replacementRange: NSRange(location: 0, length: 0)
-                )
+                // Dropped text is untrusted, so it goes through the same
+                // paste protection as a clipboard paste.
+                self.unmarkText()
+                self.surfaceModel?.pasteText(content)
             }
             return true
         }

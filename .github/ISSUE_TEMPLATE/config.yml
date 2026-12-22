@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Features, Bug Reports, Questions
-    url: https://github.com/ghostty-org/ghostty/discussions/new/choose
-    about: Our preferred starting point if you have any questions or suggestions about configuration, features or behavior.
+  - name: Report a security problem privately
+    url: https://github.com/getwex/wex/security/policy
+    about: Read the private reporting instructions before sharing details.
+  - name: Setup and troubleshooting
+    url: https://github.com/getwex/wex/blob/main/SUPPORT.md
+    about: Check the build, agent and phone guides first.
