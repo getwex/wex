@@ -22,6 +22,22 @@ final class CanvasWindow: NSWindow {
         behind(responder) ? false : super.makeFirstResponder(responder)
     }
 
+    /// ⌘C, ⌘V and ⌘X are a pane's own keybindings, not the Edit menu's, so text outside a pane (a box, or
+    /// words selected on a page) gets them here.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+           let responder = firstResponder, !(responder is Ghostty.SurfaceView) {
+            let action: Selector? = switch event.charactersIgnoringModifiers?.lowercased() {
+            case "c": #selector(NSText.copy(_:))
+            case "v": #selector(NSText.paste(_:))
+            case "x": #selector(NSText.cut(_:))
+            default: nil
+            }
+            if let action, responder.tryToPerform(action, with: nil) { return true }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     /// A tracking area outside the shield. WebKit's belong to an object of its own, not a view, so
     /// the shield is searched for the view that holds the area.
     private func behind(_ area: NSTrackingArea?) -> Bool {
@@ -40,6 +56,12 @@ final class CanvasWindow: NSWindow {
         // the hover of every view behind it.
         if event.type == .mouseMoved, let shield {
             shield.hitTest(shield.superview?.convert(event.locationInWindow, from: nil) ?? .zero)?.mouseMoved(with: event)
+            return
+        }
+        // AppKit keeps a press in the title bar's strip for the window; a zone's gear there takes its own.
+        if event.type == .leftMouseDown, shield == nil, event.locationInWindow.y > contentLayoutRect.maxY,
+           let gear = contentView?.superview?.hitTest(event.locationInWindow) as? CanvasZoneGear {
+            gear.mouseDown(with: event)
             return
         }
         super.sendEvent(event)
@@ -459,6 +481,7 @@ final class CanvasController: NSWindowController, NSWindowDelegate {
                 }
                 zoomClicked(event)
                 ticketClicked(event)
+                agentViewClicked(event)
                 return event
             case .rightMouseDown:
                 ticketClicked(event)
@@ -698,6 +721,19 @@ final class CanvasController: NSWindowController, NSWindowDelegate {
         if let panel = views[card.id]?.agentView, panel.model.showing {
             DispatchQueue.main.async { panel.takeFocus() }
         }
+    }
+
+    /// A click on a card's Wex view makes the card the active one, through the pane under it; the
+    /// view keeps the click for its own buttons and text.
+    private func agentViewClicked(_ event: NSEvent) {
+        guard !floats(at: event.locationInWindow) else { return }
+        let point = scrollView.document.convert(event.locationInWindow, from: nil)
+        guard let id = model.card(at: point), let panel = views[id]?.agentView, panel.model.showing,
+              panel.covers(event.locationInWindow),
+              let card = cards.first(where: { $0.id == id }),
+              focusedCard !== card || (window?.firstResponder as? NSView)?.isDescendant(of: panel) != true,
+              let surface = card.focusedSurface ?? card.surfaceTree.first else { return }
+        window?.makeFirstResponder(surface)
     }
 
     /// A click on the canvas itself, between the cards, lets go of the
@@ -1007,15 +1043,6 @@ final class CanvasController: NSWindowController, NSWindowDelegate {
         zoomToFit(frame.insetBy(dx: -CanvasModel.fitMargin, dy: -CanvasModel.fitMargin))
     }
 
-    /// What's in zone `id`, back to front: each terminal card's title as its
-    /// header shows it, and "Tickets" for the tickets panel.
-    func memberTitles(of id: UUID) -> [String] {
-        let members = model.members(of: id)
-        return model.cards.filter { members.contains($0.id) }.compactMap { entry in
-            ticketPanels[entry.id] != nil ? "Tickets" : cards.first { $0.id == entry.id }?.title
-        }
-    }
-
     /// The terminals in project `id` and its domains, in card order, for
     /// its Manager menu: each pane with its card's title, and its domain's
     /// name.
@@ -1085,7 +1112,8 @@ final class CanvasController: NSWindowController, NSWindowDelegate {
         for move in before.panes.moves(to: now) {
             let left = move.from.flatMap { before.model.zoneTitle($0) }
             if let note = move.to.flatMap(model.zoneMovedIn) ?? left.map(CanvasModel.zoneMovedOut) {
-                zoneStore.replaceSay(move.pane, note)
+                zoneStore.replaceSay(move.pane, [note, move.to.flatMap { zoneRulesNote($0, pane: move.pane) }]
+                    .compactMap { $0 }.joined(separator: "\n"))
             }
             guard let left, model.leftProject(move, before: before.model),
                   let card = cards.first(where: { $0.surfaceTree.contains { $0.id == move.pane } }),
@@ -1170,12 +1198,26 @@ final class CanvasController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// The rules a pane moved into zone `id` follows from now on, for its job.
+    private func zoneRulesNote(_ id: UUID, pane: UUID) -> String? {
+        let profile = ZoneRules.Profile.of(OrcaRowTitles.shared.rows[pane.uuidString]?.job)
+        return ZoneRules.shared.text(for: profile, in: id, parent: model.zone(id)?.parent).map {
+            "The owner's rules for \(profile.rawValue) terminals here. Follow them:\n\($0)"
+        }
+    }
+
+    /// Whether pane `pane` sits in a zone the owner muted.
+    func isMuted(pane: UUID) -> Bool { model.isMuted(membership.panes.zones[pane]) }
+
     /// Each pane in a zone has its zone file, written when it changed. A
     /// pane whose project's features changed is told with its next prompt,
     /// which brings the other agents' features.
     func writeZoneFiles() {
         let panes = membership.panes
         let sessions = paneSessions()
+        let rules = Set(panes.zones.values).reduce(into: [UUID: [String: String]]()) {
+            $0[$1] = ZoneRules.shared.texts(in: $1, parent: model.zone($1)?.parent)
+        }
         for (pane, zone) in panes.zones {
             guard var file = model.zoneFile(
                 zone, pane: pane, panes: panes, sessions: sessions, claims: featureClaims, tickets: tickets).map({ model.orcaZoneFile($0, pane: pane, zone: zone) })
@@ -1183,6 +1225,7 @@ final class CanvasController: NSWindowController, NSWindowDelegate {
             file.shown = file.members.isEmpty ? [:] : sessions.reduce(into: [:]) { shown, entry in
                 if file.members.contains(entry.value), let name = shownNames[entry.key] { shown[entry.value] = name }
             }
+            file.rules = rules[zone] ?? [:]
             guard zoneFiles[pane] != file else { continue }
             zoneStore.writeZone(pane, file)
             if let old = zoneFiles[pane], old.features != file.features {

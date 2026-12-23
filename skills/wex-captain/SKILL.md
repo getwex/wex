@@ -11,6 +11,9 @@ rules. If there is no digest, retry once after a few seconds, then explain that
 you need the Captain job on the zone's main agent pane. Never claim another
 terminal's job to reach it.
 
+The digest covers this zone and any zone inside it that has no Captain of its
+own; those rows say which inner zone they're in.
+
 ## Work out what matters
 
 - Answer in ordinary chat. Keep it warm and direct, at most three short lines.
@@ -91,10 +94,11 @@ explicitly requested handoff can run once after fresh checks.
 ```
 
 For multiple leads, show queued rows first. Send one plain instruction to
-each with `wex +captain tell "Tab titles" < message`. Only same-zone Claude
-leads with an empty input can take it. The app fills in the receipt. Queued
-means waiting, delivered means typed, started means a turn began. None means
-completed. Check before retrying uncertain delivery.
+each with `wex +captain tell "Tab titles" < message`. Only Claude leads in
+your digest with an empty input can take it. The app fills in the receipt. Queued
+means waiting, delivered means typed, started means a turn began. The app then
+follows the turn: needs you, replied, failed or stopped. Replied means the turn ended,
+not that the work is done. None means completed. Check before retrying uncertain delivery.
 
 A tell makes its own receipt row: don't show another receipt or a terminal
 chip for the same message. To mark it finished, show that terminal with

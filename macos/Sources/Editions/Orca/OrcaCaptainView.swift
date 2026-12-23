@@ -387,8 +387,25 @@ enum OrcaCaptainMetrics {
 
 /// Calm quiet empty state before the first conversation turn.
 struct OrcaCaptainEmptyView: View {
-    let ready: Bool
+    /// `asksFirst`: Claude waits on something in the terminal before it starts, such as trusting the folder.
+    enum State { case notRunning, asksFirst, ready }
+
+    let state: State
     var zone: String?
+    /// How many of the zone's terminals wait on the owner's answer.
+    var needYou = 0
+    var starting = false
+    var start: (() -> Void)?
+
+    private var words: (title: String, detail: String) {
+        switch state {
+        case .notRunning: ("Captain isn't running yet.", "Start Claude here to talk to Captain.")
+        case .asksFirst: ("Captain can't start yet.", "Claude needs an answer in its terminal first.")
+        case .ready where needYou > 0:
+            (needYou == 1 ? "1 terminal needs your answer." : "\(needYou) terminals need your answer.", "Ask me to catch you up.")
+        case .ready: (zone.map { "All quiet in \($0)." } ?? "All quiet.", "I've got an eye on things. Nothing needs you right now.")
+        }
+    }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -403,16 +420,24 @@ struct OrcaCaptainEmptyView: View {
             }
             .frame(width: 48, height: 48)
 
-            Text(ready ? (zone.map { "All quiet in \($0)." } ?? "All quiet.") : "Captain isn't running yet.")
+            Text(words.title)
                 .font(.system(size: 17, weight: .semibold))
                 .tracking(-0.25)
                 .foregroundStyle(WexTheme.textPrimary)
 
-            Text(ready ? "I've got an eye on things. Nothing needs you right now." : "Start Claude in this terminal to talk to Captain.")
+            Text(words.detail)
                 .font(.system(size: 13))
                 .foregroundStyle(WexTheme.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 340)
+
+            if state == .notRunning, let start {
+                Button(starting ? "Starting Claude…" : "Start Claude", action: start)
+                    .buttonStyle(OrcaCaptainButtonStyle(tone: .primary))
+                    .modifier(WexKeyFocus(radius: 7, action: start))
+                    .disabled(starting)
+                    .padding(.top, 4)
+            }
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -496,7 +521,7 @@ struct OrcaCaptainWords: View {
     let terminals: [String]
     let visit: (String) -> Void
 
-    private enum Piece: Hashable { case words(String), chip(String) }
+    enum Piece: Hashable { case words(String), chip(String) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -527,18 +552,19 @@ struct OrcaCaptainWords: View {
     }
 
     /// The line cut at each terminal name, longest names first; quotes around a name go with it.
-    private static func pieces(_ line: String, terminals: [String]) -> [Piece] {
+    static func pieces(_ line: String, terminals: [String]) -> [Piece] {
         let names = terminals.filter { $0.count > 2 }.sorted { $0.count > $1.count }
-        guard !names.isEmpty else { return [.words(line)] }
+        guard names.contains(where: { whole($0, in: line[...]) != nil }) else { return [.words(line)] }
         var out: [Piece] = []
-        var rest = Substring(line)
+        // The line is drawn word by word around its chips, so bold can't span it.
+        var rest = Substring(line.replacingOccurrences(of: "**", with: ""))
         while !rest.isEmpty {
-            let hit = names.compactMap { name in rest.range(of: name).map { (name, $0) } }
+            let hit = names.compactMap { name in Self.whole(name, in: rest).map { (name, $0) } }
                 .min { $0.1.lowerBound < $1.1.lowerBound }
             guard let (name, range) = hit else { out.append(.words(String(rest))); break }
             var before = rest[..<range.lowerBound]
             var after = rest[range.upperBound...]
-            for quote in ["\"", "\u{201C}", "'"] where before.hasSuffix(quote) {
+            for quote in ["\"", "\u{201C}", "'", "`"] where before.hasSuffix(quote) {
                 let close = quote == "\u{201C}" ? "\u{201D}" : quote
                 if after.hasPrefix(close) { before = before.dropLast(); after = after.dropFirst() }
             }
@@ -547,6 +573,19 @@ struct OrcaCaptainWords: View {
             rest = after
         }
         return out
+    }
+
+    /// Where `name` stands as whole words: a terminal called "sharpen" isn't in "sharpened".
+    static func whole(_ name: String, in text: Substring) -> Range<Substring.Index>? {
+        let word = { (char: Character?) in char.map { $0.isLetter || $0.isNumber } ?? false }
+        var from = text.startIndex
+        while let range = text.range(of: name, range: from..<text.endIndex) {
+            let before = range.lowerBound > text.base.startIndex ? text.base[text.base.index(before: range.lowerBound)] : nil
+            let after = range.upperBound < text.endIndex ? text[range.upperBound] : nil
+            if !(word(name.first) && word(before)), !(word(name.last) && word(after)) { return range }
+            from = text.index(after: range.lowerBound)
+        }
+        return nil
     }
 
     /// Words split at spaces, so a line wraps between them as plain text does.
@@ -588,6 +627,8 @@ struct OrcaCaptainAttachmentView: View {
     @State private var initializedRows = -1
     @State private var sourcesOpen = false
     @State private var pulse = false
+    /// Why the button just pressed did nothing.
+    @State private var refusal: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -616,6 +657,10 @@ struct OrcaCaptainAttachmentView: View {
                 ruleSection(rule)
             } else if let result = part.result, !result.isEmpty, part.promise == nil {
                 resolvedBanner(result)
+            }
+
+            if let refusal, part.result == nil {
+                Text(refusal).font(.system(size: 11.5)).foregroundStyle(OrcaCaptainPalette.amberBright)
             }
 
             if extras, let sources = part.sources, !sources.isEmpty {
@@ -708,10 +753,11 @@ struct OrcaCaptainAttachmentView: View {
     private func receiptStatePill(_ state: String) -> some View {
         let state = state.lowercased() == "none" ? "done" : state
         let lower = state.lowercased()
-        let isWait = lower.contains("queued") || lower.contains("sent") || lower.contains("wait") || lower.contains("check")
+        let isWait = lower.contains("queued") || lower.contains("sent") || lower.contains("wait") || lower.contains("check") || lower == "needs you"
         let isDone = !isWait && (lower.contains("replied") || lower.contains("started") || lower.contains("clear") || lower.contains("done") || lower.contains("delivered"))
-        let fg: Color = isDone ? WexTheme.success : isWait ? OrcaCaptainPalette.amberBright : WexTheme.textSecondary
-        let bg: Color = isDone ? WexTheme.success.opacity(0.13) : isWait ? OrcaCaptainPalette.amberSoft : WexTheme.surfaceRaised
+        let failed = lower == "failed"
+        let fg: Color = failed ? WexTheme.danger : isDone ? WexTheme.success : isWait ? OrcaCaptainPalette.amberBright : WexTheme.textSecondary
+        let bg: Color = failed ? WexTheme.danger.opacity(0.13) : isDone ? WexTheme.success.opacity(0.13) : isWait ? OrcaCaptainPalette.amberSoft : WexTheme.surfaceRaised
         return Text(state)
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(fg)
@@ -756,10 +802,10 @@ struct OrcaCaptainAttachmentView: View {
             HStack(spacing: 8) {
                 let accept = {
                     guard count > 0 else { return }
-                    captain.resolve(part, selected: selected, accept: true, from: pane)
+                    refusal = captain.resolve(part, selected: selected, accept: true, from: pane)
                 }
                 let decline = {
-                    captain.resolve(part, selected: [], accept: false, from: pane)
+                    refusal = captain.resolve(part, selected: [], accept: false, from: pane)
                 }
                 Button(primaryLabel, action: accept)
                     .buttonStyle(OrcaCaptainButtonStyle(tone: .primary))
@@ -889,8 +935,8 @@ struct OrcaCaptainAttachmentView: View {
                     .foregroundStyle(OrcaCaptainPalette.textTertiary)
 
                 HStack(spacing: 8) {
-                    let accept = { captain.resolve(part, selected: [], accept: true, from: pane) }
-                    let decline = { captain.resolve(part, selected: [], accept: false, from: pane) }
+                    let accept = { refusal = captain.resolve(part, selected: [], accept: true, from: pane) }
+                    let decline = { refusal = captain.resolve(part, selected: [], accept: false, from: pane) }
                     Button("Save rule", action: accept)
                         .buttonStyle(OrcaCaptainButtonStyle(tone: .primary))
                         .modifier(WexKeyFocus(radius: 7, action: accept))
@@ -916,20 +962,22 @@ struct OrcaCaptainAttachmentView: View {
     // MARK: - Resolved Receipt & Folded Sources
 
     private func resolvedBanner(_ text: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "checkmark.circle.fill")
+        let ok = OrcaCaptain.succeeded(text)
+        let tint = ok ? WexTheme.success : WexTheme.textSecondary
+        return HStack(spacing: 6) {
+            Image(systemName: ok ? "checkmark.circle.fill" : "info.circle")
                 .font(.system(size: 11.5))
-                .foregroundStyle(WexTheme.success)
+                .foregroundStyle(tint)
             Text(text)
                 .font(.system(size: 12))
                 .foregroundStyle(WexTheme.textSecondary)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(WexTheme.success.opacity(0.09)))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(WexTheme.success.opacity(0.25), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(tint.opacity(0.09)))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(tint.opacity(0.25), lineWidth: 1))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Done: \(text)")
+        .accessibilityLabel(ok ? "Done: \(text)" : text)
     }
 
     private func sourcesFold(_ sources: [String]) -> some View {

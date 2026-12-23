@@ -13,6 +13,8 @@ private final class FakePane: OrcaTypingPane {
     var turnStarted = false
     /// The pane's screen went away.
     var blank = false
+    /// How many looks at the screen still miss what was typed: a busy Mac.
+    var late = 0
     var writes: [String] = []
     var returns = 0
     /// Which Returns (1-based) start a turn and clear the box.
@@ -24,6 +26,8 @@ private final class FakePane: OrcaTypingPane {
 
     func screen() -> String {
         if blank { return "" }
+        var box = box
+        if !writes.isEmpty, late > 0 { late -= 1; box = "" }
         let rule = String(repeating: "─", count: 60)
         let lines = box.split(separator: "\n", omittingEmptySubsequences: false).enumerated().map { index, line in
             (index == 0 ? "❯\u{00A0}" : "  ") + line
@@ -108,6 +112,13 @@ struct OrcaTypistTests {
         #expect(typist.start("second", into: pane) == nil)
         _ = await first?.value
         #expect(pane.writes == ["first"])
+    }
+
+    @Test func textThatShowsLateIsStillSent() async {
+        let pane = FakePane()
+        pane.late = 20
+        #expect(await typist.type("Catch me up", into: pane) == .sent)
+        #expect(pane.returns == 1)
     }
 
     @Test func returnIsSkippedWhenTheBoxNoLongerHoldsExactlyTheText() async {

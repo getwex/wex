@@ -13,6 +13,7 @@ struct OrcaNoticesTests {
         var awaiting: Set<UUID> = []
         var waits: [UUID: PaneWait] = [:]
         var tickets: Set<UUID> = []
+        var muted: Set<UUID> = []
         var banners: [OrcaBanner] = []
         var shown: [TerminalNotice] = []
 
@@ -39,6 +40,7 @@ struct OrcaNoticesTests {
         world.awaiting = { app.awaiting.contains($0) }
         world.wait = { app.waits[$0] }
         world.action = { _ in "Run the tests" }
+        world.muted = { app.muted.contains($0) }
         world.holdsTicket = { app.tickets.contains($0) }
         world.describe = { _ in ("Fix the login", ProjectLabel(project: "lostty", branch: nil)) }
         world.banner = { app.banners.append($0) }
@@ -59,6 +61,25 @@ struct OrcaNoticesTests {
     /// Lets every task the notices started run.
     func settle() async {
         for _ in 0..<5 { await Task.yield() }
+    }
+
+    // MARK: - A muted zone
+
+    @Test func aMutedZoneBannersOnlyItsApprovalPrompts() async {
+        app.setting = .all
+        app.muted = [pane]
+        let notices = make()
+        end(notices, notice(pane, .failed))
+        end(notices, notice(other, .failed))
+        app.advance(1.5)
+        #expect(app.banners.map(\.pane) == [other])
+
+        app.advance(10)
+        app.waits = [pane: .permission]
+        notices.waitsChanged(app.waits)
+        app.advance(1.5)
+        await settle()
+        #expect(app.banners.map(\.pane) == [other, pane])
     }
 
     // MARK: - Quiet window and cooldown

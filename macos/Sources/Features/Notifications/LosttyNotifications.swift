@@ -64,6 +64,8 @@ struct LosttyNotification: Identifiable {
         case keptWorktree(branch: String)
         /// A ticket's agent stopped without reporting (Orca edition).
         case silentStop(pane: UUID)
+        /// A finished feature's test copies wait for the owner's OK to go.
+        case testCopies(pane: UUID)
 
         /// Bubbles in the same slot replace each other (a connect result
         /// takes the place of its agent's "not connected" bubble).
@@ -76,6 +78,7 @@ struct LosttyNotification: Identifiable {
             case .enteredZone(let pane): "entered-zone-\(pane.uuidString)"
             case .keptWorktree(let branch): "kept-worktree-\(branch)"
             case .silentStop(let pane): "silent-stop-\(pane.uuidString)"
+            case .testCopies(let pane): "test-copies-\(pane.uuidString)"
             }
         }
     }
@@ -96,6 +99,9 @@ struct LosttyNotification: Identifiable {
     /// A second, quieter button beside the action.
     var secondaryTitle: String?
     var secondaryAction: (@MainActor () -> Void)?
+    /// A checkbox over the buttons, which the action reads.
+    var checkTitle: String?
+    var checked = false
     /// Clicking the bubble itself: goes to what it's about.
     var open: (@MainActor () -> Void)?
     /// What a bubble for several events stands for, oldest first: the
@@ -150,7 +156,7 @@ final class LosttyNotifications: ObservableObject {
 
     /// On top, in place of the bubble in its slot. Muted, it's dropped.
     func post(_ notification: LosttyNotification) {
-        guard !muted() else { return }
+        guard !muted(), CanvasController.shared?.model.isMuted(notification.zone) != true else { return }
         if let index = items.firstIndex(where: { $0.kind.slot == notification.kind.slot }) {
             forget(items[index].id)
             items.remove(at: index)
@@ -171,6 +177,11 @@ final class LosttyNotifications: ObservableObject {
     /// The bubble up in `kind`'s slot, to add to.
     func current(_ kind: LosttyNotification.Kind) -> LosttyNotification? {
         items.first { $0.kind.slot == kind.slot }
+    }
+
+    func toggleCheck(_ id: UUID) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index].checked.toggle()
     }
 
     func dismiss(_ id: UUID) {

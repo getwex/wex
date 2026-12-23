@@ -472,19 +472,40 @@ extension CanvasController {
     /// Yes will ask each one's agent (for now it closes them all, as No
     /// does); No closes them all now, with no more asking; Cancel keeps
     /// them.
-    func closeSelection() {
-        let cards = selectedTerminals
-        guard let window, !cards.isEmpty else { return }
+    func closeSelection() { confirmClose(selectedTerminals, count: selectedTerminals.count) }
+
+    /// The side menu's Close, on the terminals picked there. One closes as from its card; several ask
+    /// as the trash does. A card with all its terminals picked closes whole, its helpers with it.
+    func close(panes ids: [UUID]) {
+        var whole: [CardController] = []
+        var splits: [CanvasCloseCheck.Split] = []
+        for card in cards {
+            let rows = WexSnapshot.mainPanes(of: card)
+            let picked = rows.filter { ids.contains($0.id) }
+            guard !picked.isEmpty else { continue }
+            if picked.count == rows.count { whole.append(card) } else { splits += picked.map { .init(card: card, pane: $0) } }
+        }
+        guard ids.count == 1 else { return confirmClose(whole, splits: splits, count: ids.count) }
+        whole.first?.closeCard()
+        if let split = splits.first {
+            split.card.closeSurface(split.pane, withConfirmation: split.pane.needsConfirmQuit)
+        }
+    }
+
+    private func confirmClose(_ cards: [CardController], splits: [CanvasCloseCheck.Split] = [], count: Int) {
+        guard let window, !(cards.isEmpty && splits.isEmpty) else { return }
         let alert = NSAlert()
-        alert.messageText = "You are attempting to close \(cards.count == 1 ? "1 terminal" : "\(cards.count) terminals")"
+        alert.messageText = "You are attempting to close \(count == 1 ? "1 terminal" : "\(count) terminals")"
         alert.informativeText = "Would you like to check if the work is completed on all of them?"
         alert.addButton(withTitle: "Yes")
         alert.addButton(withTitle: "No")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { response in
             switch response {
-            case .alertFirstButtonReturn: CanvasCloseCheck.shared.run(cards, window: window)
-            case .alertSecondButtonReturn: for card in cards { card.closeCard(confirm: false) }
+            case .alertFirstButtonReturn: CanvasCloseCheck.shared.run(cards, splits: splits, window: window)
+            case .alertSecondButtonReturn:
+                for card in cards { card.closeCard(confirm: false) }
+                for split in splits { split.card.closeSurface(split.pane, withConfirmation: false) }
             default: break
             }
         }

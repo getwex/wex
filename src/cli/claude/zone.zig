@@ -41,6 +41,9 @@ pub const File = struct {
     /// How an agent outside the project's domains says what it works on:
     /// told once a conversation, at its start or with its next prompt.
     claim: ?[]const u8 = null,
+    /// Orca: the owner's rules for each profile here, the zone around it
+    /// included, by profile ("Captain", "Installer", "Monitor", "Feature").
+    rules: ?std.json.ArrayHashMap([]const u8) = null,
 };
 
 /// The zone file `json`; null when it isn't one. An empty `start` or

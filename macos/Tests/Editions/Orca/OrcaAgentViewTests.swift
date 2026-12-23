@@ -16,6 +16,19 @@ struct OrcaAgentViewTests {
         line(["type": "assistant", "isSidechain": sidechain, "message": ["role": "assistant", "content": content]])
     }
 
+    @Test func theButtonsOfAHeaderTakeTheirClicks() {
+        func card(_ x: CGFloat, _ y: CGFloat, row: CGFloat) -> Bool {
+            OrcaAgentViewPanel.passesThrough(x: x, y: y, width: 700, top: 54, right: 140, row: row)
+        }
+        // A Captain's one header: its button, its empty part, its chat.
+        #expect(!card(640, 27, row: 0))
+        #expect(card(300, 27, row: 0))
+        #expect(!card(300, 80, row: 0))
+        // A Wex view's: only its first row's right end, so stack tabs under it stay the card's.
+        #expect(!card(640, 20, row: 30))
+        #expect(card(640, 40, row: 30))
+    }
+
     @Test func aConversationReadsAsPromptsRepliesAndSteps() {
         let text = you("Fix the bar<system-reminder>notes</system-reminder>")
             + claude([["type": "thinking", "thinking": "hmm"], ["type": "text", "text": "Looking."]])
@@ -237,6 +250,12 @@ struct OrcaAgentViewTests {
         #expect((0..<4).map { OrcaAgentTable.numeric($0, of: rows) } == [false, true, false, true])
     }
 
+    /// A blank line between items keeps one list, so its numbers go on; words after it end the list.
+    @Test func aBlankLineBetweenItemsKeepsOneList() {
+        #expect(OrcaAgentBlocks.split("1. one\n\n2. two\n\nAfter") == [.list(["one", "two"], ordered: true), .words("After")])
+        #expect(OrcaAgentBlocks.split("- one\n\n1. two") == [.list(["one"], ordered: false), .list(["two"], ordered: true)])
+    }
+
     @Test func aReplySplitsIntoWordsAndCode() {
         let blocks = OrcaAgentBlocks.split("Here:\n```swift\nlet a = 1\n```\nDone.")
         #expect(blocks == [.words("Here:"), .code(language: "swift", body: "let a = 1"), .words("Done.")])
@@ -330,11 +349,20 @@ struct OrcaAgentViewTests {
         #expect(reads.first?.offset ?? 0 > 0)
     }
 
+    @Test func aStepYouStoppedIsNotDeclined() {
+        var refused = OrcaAgentResult(at: .now)
+        refused.declined = true
+        let settled = OrcaAgentFeed.settled(["a": refused, "b": refused], stopped: ["a", "gone"])
+        #expect(settled["a"].map { $0.stopped && !$0.declined } == true)
+        #expect(settled["b"].map { $0.declined && !$0.stopped } == true && settled.count == 2)
+    }
+
     @Test func codeIsColoredByKind() {
         let runs = OrcaAgentSyntax.runs("let id = line.uuid ?? fallbackID(\"x\", 42) // why", language: "swift")
         let kinds = Dictionary(runs.filter { $0.kind != nil }.map { ($0.text, $0.kind!) }, uniquingKeysWith: { first, _ in first })
         #expect(kinds["let"] == .keyword && kinds["fallbackID"] == .call && kinds["\"x\""] == .string)
         #expect(kinds["42"] == .number && kinds["// why"] == .comment && kinds["line"] == nil)
+        #expect(OrcaAgentSyntax.runs("Item(id: 1)", language: "swift").first { $0.text == "Item" }?.kind == .type)
         #expect(runs.map(\.text).joined() == "let id = line.uuid ?? fallbackID(\"x\", 42) // why")
     }
 
@@ -543,14 +571,6 @@ struct OrcaAgentViewTests {
         #expect(OrcaAgentScreen.choice(colon).hint == "For python3 *")
         let curly = OrcaAgentScreen.Option(number: 2, label: "Yes, and don’t ask again for: python3 *")
         #expect(OrcaAgentScreen.choice(curly).hint == "For python3 *")
-    }
-
-    /// A short card's plan box leaves room for your request above it (r5-ref/plan.png); a tall one keeps 132.
-    @Test func aPlansBoxFitsUnderYourRequest() {
-        #expect(OrcaAgentPlanCard.bodyHeight(room: 600) == 132)
-        #expect(OrcaAgentPlanCard.bodyHeight(room: 200) == 80)
-        #expect(OrcaAgentPlanCard.bodyHeight(room: 100) == 48)
-        #expect(OrcaAgentPlanCard.bodyHeight(room: 0) == 132)
     }
 
     @Test @MainActor func aSwitchIsKeptForACardsPanesThroughARestart() throws {

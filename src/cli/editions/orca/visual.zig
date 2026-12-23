@@ -24,6 +24,9 @@ const usage = "usage: wex +visual [--category \"UI design\"|Explainer|\"VFX desi
 /// The kinds of page the side menu colors them by: one per template, and Page for the rest.
 const categories = [_][]const u8{ "UI design", "Explainer", "VFX design", "Page" };
 
+/// The biggest page Wex opens: `OrcaVisual.sizeLimit` in the app. Change both together.
+const size_limit = 5 * 1024 * 1024;
+
 /// Kinds that are gone. Agents told of them still pass them, so they list the page with no kind.
 const retired = [_][]const u8{ "Brainstorm", "Verify", "Planning", "Research", "Investigate", "Marketing" };
 
@@ -35,7 +38,8 @@ const retired = [_][]const u8{ "Brainstorm", "Verify", "Planning", "Research", "
 /// page it is, for the side menu's groups. The path reaches the app as the
 /// LOSTTY_VISUAL user var, made absolute, then a tab and the category when there is one. A path that
 /// isn't an existing
-/// .html or .htm file prints usage and exits 2; outside a Wex terminal
+/// .html or .htm file prints usage and exits 2, as does one too big for Wex to open, with how to
+/// make it smaller; outside a Wex terminal
 /// it says so and exits 1.
 pub fn run(gpa: Allocator) !u8 {
     var arena_state = std.heap.ArenaAllocator.init(gpa);
@@ -54,6 +58,13 @@ pub fn run(gpa: Allocator) !u8 {
         try stderr.writeAll("visual: no such file\n");
         return 2;
     };
+    if (!args.remove) {
+        const stat = try std.fs.cwd().statFile(absolute);
+        if (stat.size > size_limit) {
+            try stderr.writeAll(try tooBig(alloc, absolute, stat.size));
+            return 2;
+        }
+    }
     const value = if (args.remove) try std.fmt.allocPrint(alloc, "{s}\tremove", .{absolute}) else if (args.category) |category| try std.fmt.allocPrint(alloc, "{s}\t{s}", .{ absolute, category }) else absolute;
     const seq = try protocol.encodeUserVar(alloc, user_var_name, value, claude_state.inTmux());
     if (wex.env("SURFACE") == null or !claude_state.send(alloc, seq)) {
@@ -69,6 +80,16 @@ pub fn run(gpa: Allocator) !u8 {
     }
     try out.interface.flush();
     return 0;
+}
+
+/// What the agent reads when its page won't open: why, and the way to fix it.
+fn tooBig(alloc: Allocator, path: []const u8, size: u64) ![]u8 {
+    const mb = @as(f64, @floatFromInt(size)) / (1024 * 1024);
+    return std.fmt.allocPrint(alloc,
+        \\visual: not listed: {s} is {d:.1} MB, and Wex opens pages up to {d} MB.
+        \\Move its embedded pictures, videos and fonts into files beside it, link them with relative paths, and list it again.
+        \\
+    , .{ std.fs.path.basename(path), mb, size_limit / (1024 * 1024) });
 }
 
 /// `--list`: this terminal's pages as the side menu keeps them, one a line: kind, title, file.
@@ -172,6 +193,14 @@ fn parse(argv: []const []const u8) ?Args {
     if (!std.ascii.eqlIgnoreCase(ext, ".html") and !std.ascii.eqlIgnoreCase(ext, ".htm")) return null;
     if (remove and category != null) return null;
     return .{ .path = page, .category = category, .remove = remove };
+}
+
+test "visual: a page too big to open says so, and how to fix it" {
+    const t = std.testing;
+    const text = try tooBig(t.allocator, "/p/video/index.html", 9_483_338);
+    defer t.allocator.free(text);
+    try t.expect(std.mem.startsWith(u8, text, "visual: not listed: index.html is 9.0 MB, and Wex opens pages up to 5 MB.\n"));
+    try t.expect(std.mem.indexOf(u8, text, "files beside it") != null);
 }
 
 test "visual: parse" {

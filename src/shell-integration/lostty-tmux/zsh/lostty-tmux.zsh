@@ -72,7 +72,9 @@ _lostty_preexec() {
 # With no cache yet, or the program not on it, it starts at the first prompt.
 builtin typeset -g _lostty_start=${WEX_START:-${LOSTTY_START-}} _lostty_start_program=${WEX_START_PROGRAM:-${LOSTTY_START_PROGRAM-}}
 builtin unset WEX_START WEX_START_PROGRAM LOSTTY_START LOSTTY_START_PROGRAM
-builtin typeset -g _lostty_path_cache=${XDG_CACHE_HOME:-$HOME/.cache}/lostty/shell-path _lostty_path_saved=
+# Each copy of the app has a cache of its own, named for where it's installed: a test copy's panes have
+# the user's real HOME too (login sets it), and its PATH may lead to stand-in agents.
+builtin typeset -g _lostty_path_cache=${XDG_CACHE_HOME:-$HOME/.cache}/lostty/shell-path${GHOSTTY_RESOURCES_DIR//\//%} _lostty_path_saved=
 
 _lostty_start_early() {
     [[ -n $_lostty_start && -n $_lostty_start_program && -r $_lostty_path_cache ]] || builtin return 0
@@ -90,15 +92,20 @@ _lostty_start_late() {
     [[ -n $_lostty_start ]] || builtin return 0
     builtin local line=$_lostty_start
     _lostty_start=
-    _lostty_preexec
-    builtin eval "$line"
+    # Powerlevel10k's instant prompt still has the shell's input and output pointed at files here; an
+    # agent that finds no terminal there quits at once ("Input must be provided … when using --print").
+    {
+        _lostty_preexec
+        builtin eval "$line"
+    } <$TTY >$TTY 2>&1
 }
 
 _lostty_save_path() {
     [[ -z $_lostty_path_saved ]] || builtin return 0
     _lostty_path_saved=1
     command mkdir -p -- "${_lostty_path_cache:h}" 2>/dev/null &&
-        builtin print -r -- "$PATH" >| "$_lostty_path_cache" 2>/dev/null
+        builtin print -r -- "$PATH" >| "$_lostty_path_cache.$$" 2>/dev/null &&
+        command mv -f -- "$_lostty_path_cache.$$" "$_lostty_path_cache" 2>/dev/null
 }
 
 builtin autoload -Uz add-zsh-hook

@@ -22,12 +22,13 @@ extension Ghostty.SurfaceView {
 
     /// Whether a click at `point` (in its window) is on this pane, not on a
     /// card in front of the pane's own, nor on the + menu or a notification
-    /// over the cards. Always true off the canvas, where panes never overlap.
+    /// over the cards, nor on the Wex view over the pane. Always true off the canvas, where panes never overlap.
     nonisolated func isUncoveredByCards(at point: NSPoint) -> Bool {
         CanvasController.onMain {
             guard let canvas = CanvasController.shared, let card = canvas.card(holding: self) else { return true }
             guard !canvas.floats(at: point) else { return false }
-            return canvas.model.card(at: canvas.scrollView.document.convert(point, from: nil)) == card.id
+            guard canvas.model.card(at: canvas.scrollView.document.convert(point, from: nil)) == card.id else { return false }
+            return canvas.views[card.id]?.agentView?.covers(point) != true
         }
     }
 }

@@ -2,10 +2,11 @@ import AppKit
 import SwiftUI
 
 extension WexListModel {
-    /// Whether the row `key` is lit: a terminal's while a card has the focus, as the artifact's
-    /// `.row.on`; a zone's whenever it's selected.
+    /// Whether the row `key` is lit: a terminal's when it's picked, or while a card has the focus, as
+    /// the artifact's `.row.on`; a zone's whenever it's selected.
     func isOn(_ key: String) -> Bool {
-        switch selection {
+        if !picked.isEmpty { return picked.contains { key == "p" + $0.uuidString } }
+        return switch selection {
         case .pane(let id): model.snapshot.focusedCard != nil && key == "p" + id.uuidString
         case .zone(let id): key == "z" + id.uuidString
         case nil: false
@@ -46,7 +47,8 @@ struct WexRowRun<Row: View>: View {
 }
 
 /// A row's look: 28pt (or taller), radius 6, #25212B under the pointer, #35303D lit, a 7% hairline
-/// above it, the accent ring when the keyboard is on it. A click or Enter/Space activates it.
+/// above it, the accent ring when the keyboard is on it. A click or Enter/Space activates it, unless
+/// `click` says a click does something else.
 /// After a terminal's first ten pages: "14 more pages", which shows the rest, then "Show fewer".
 struct WexMorePages: View {
     static let shown = 10
@@ -87,6 +89,7 @@ struct WexRowChrome: ViewModifier {
     var leading: CGFloat = 8
     var height: CGFloat = 28
     let label: String
+    var click: (() -> Void)?
     let action: () -> Void
     @FocusState private var focused: Bool
     @State private var keyboard = false
@@ -113,7 +116,7 @@ struct WexRowChrome: ViewModifier {
             .contentShape(Rectangle())
             .backport.pointerStyle(.link)
             .onHover { list.hover(key, $0) }
-            .onTapGesture(perform: action)
+            .onTapGesture(perform: click ?? action)
             .focusable()
             .wexNoFocusEffect()
             .focused($focused)
@@ -165,7 +168,7 @@ struct WexKeyFocus: ViewModifier {
 
 /// A terminal's row: its mark (or the prompt icon for a shell), its name, and what's at the right;
 /// smoke behind its name in its zone's color while it works. Under an agent's name, what it does
-/// now, after a tag that says its state.
+/// now or needs from you; once it replied or sleeps, its mark says so alone.
 /// The pages it showed with `wex +visual` sit under it, newest first, shown or hidden by the button
 /// at its right.
 struct WexPaneRow: View {
@@ -258,19 +261,24 @@ struct WexPaneRow: View {
             }
         }
         .frame(height: Self.nameLine)
-        if !pane.isShell { WexNowLine(pane: pane.id, asleep: pane.status == .asleep).padding(.leading, 21) }
+        if !pane.isShell, pane.status != .asleep { WexNowLine(pane: pane.id).padding(.leading, 21) }
         }
         // The smoke fills the whole row, from where its words end.
         .padding(.horizontal, 8)
         .wexRowSmoke(working: pane.status == .working, ink: zone.map { WexTheme.nsZone(snapshot.color(of: $0)) })
         .padding(.horizontal, -8)
-        .modifier(WexRowChrome(list: list, key: Self.key(pane), rule: rule, label: pane.name) {
-            list.activate(pane: pane.id)
-        })
+        .modifier(WexRowChrome(list: list, key: Self.key(pane), rule: rule, label: pane.name,
+                               click: { list.click(pane: pane.id) },
+                               action: { list.activate(pane: pane.id) }))
         .contextMenu {
-            let done = pages.cleanable(pane.id).count
+            let targets = list.targets(of: pane.id)
+            let done = targets.reduce(0) { $0 + pages.cleanable($1).count }
             if done > 0 {
-                Button("Archive \(done) done page\(done == 1 ? "" : "s")") { WexPages.shared.clean(pane.id) }
+                Button("Archive \(done) done page\(done == 1 ? "" : "s")") { targets.forEach { WexPages.shared.clean($0) } }
+                Divider()
+            }
+            Button(targets.count == 1 ? "Close Terminal" : "Close \(targets.count) Terminals", role: .destructive) {
+                list.canvas?.close(panes: targets)
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -305,33 +313,18 @@ struct WexPaneRow: View {
     }
 }
 
-/// What an agent's terminal does now, as its pin's now line says it: its step while it works,
-/// what it asks you, or how it replied. Nothing before its first turn.
+/// What an agent's terminal does now, as its pin's now line says it: its step while it works, or
+/// what it asks you. Nothing once its turn is over: the row's mark says that.
 struct WexNowLine: View {
     @StateObject private var pin: PanePin
-    /// The agent sleeps: the line says so, whatever its last turn said.
-    var asleep = false
 
-    init(pane: UUID, asleep: Bool = false) {
+    init(pane: UUID) {
         _pin = StateObject(wrappedValue: PanePin(pane))
-        self.asleep = asleep
     }
 
     var body: some View {
         let now = pin.now
-        if asleep {
-            Text("Asleep")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(WexStatusChip.asleep)
-                .padding(.horizontal, 5)
-                .frame(height: 15)
-                .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(WexTheme.textPrimary.opacity(0.07)))
-                .fixedSize()
-                .padding(.bottom, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .help("Asleep")
-                .accessibilityLabel("Now: asleep")
-        } else if pin.turn != nil || now.mood != .done {
+        if now.mood != .done {
             let line = Self.short(now)
             HStack(spacing: 6) {
                 if now.mood == .working { WexFidget().orcaSmokeText() }
@@ -347,7 +340,7 @@ struct WexNowLine: View {
                 if let words = line.words {
                     Text(words)
                         .font(.system(size: 11))
-                        .foregroundStyle(WexTheme.textSecondary.opacity(now.mood == .done ? 0.7 : 1))
+                        .foregroundStyle(WexTheme.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .orcaSmokeText()
@@ -363,12 +356,12 @@ struct WexNowLine: View {
 
     /// The line in one to three words, from a few kinds, so it reads at a glance in the side menu:
     /// what it's doing while it works ("Editing WexPages", "Testing"), a tag when it needs you
-    /// ("Has a question", "Needs OK", "Error"), "Replied" when it's done. The whole line shows on hover.
+    /// ("Has a question", "Needs OK", "Error"), nothing when it's done. The whole line shows on hover.
     static func short(_ now: TurnNow) -> (tag: String?, words: String?) {
         switch now.mood {
         case .waiting: return (now.text.hasPrefix("Needs your OK") ? "Needs OK" : "Has a question", nil)
         case .failed: return ("Error", nil)
-        case .done: return (nil, now.text.hasPrefix("Turn ended") ? "Turn ended" : "Replied")
+        case .done: return (nil, nil)
         case .working: return (nil, doing(now.text))
         }
     }
