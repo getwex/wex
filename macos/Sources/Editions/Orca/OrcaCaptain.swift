@@ -38,7 +38,7 @@ final class OrcaCaptain: ObservableObject {
     static let userVar = "LOSTTY_CAPTAIN"
     @Published private(set) var revision = 0
     /// Each Captain pane's zone: its name and the terminals in it, for the header, the quiet state and chips.
-    struct ZoneInfo: Equatable { var name: String; var terminals: [String] }
+    struct ZoneInfo: Equatable { var name: String; var terminals: [String]; var needYou = 0 }
     @Published private(set) var zones: [UUID: ZoneInfo] = [:]
     private var answers: [String: (stamp: Date, text: String)] = [:]
     private var readingAnswers = Set<String>()
@@ -46,7 +46,7 @@ final class OrcaCaptain: ObservableObject {
     private struct Entry: Codable {
         var part: CaptainAttachment
         let pane: UUID
-        let conversation: String?
+        var conversation: String?
         var anchor: String?
         var targets: [UUID?]
         /// The owner's message whose turn showed this part, when no reply of that turn existed yet:
@@ -61,8 +61,8 @@ final class OrcaCaptain: ObservableObject {
         let name: String
         let text: String
         let id: String
-        let conversation: String?
-        let destinationSession: String?
+        var conversation: String?
+        var destinationSession: String?
         let approval: Bool
     }
 
@@ -107,6 +107,10 @@ final class OrcaCaptain: ObservableObject {
             say?("A Captain needs a zone. Move this card into one, then pick Captain again.")
             return false
         }
+        if let agent = PaneAgentModels.shared.agents[pane], agent != .claude {
+            say?("Captain works with Claude. This terminal runs \(agent.name).")
+            return false
+        }
         let taken = OrcaRowTitles.shared.rows.contains { key, row in
             guard row.job == Self.job, let other = UUID(uuidString: key), other != pane else { return false }
             return zone(other) == id
@@ -129,6 +133,24 @@ final class OrcaCaptain: ObservableObject {
     func isCaptain(_ pane: UUID) -> Bool {
         guard OrcaRowTitles.shared.rows[pane.uuidString]?.job == Self.job else { return false }
         return captains()[pane] != nil
+    }
+
+    /// The zones `zone`'s Captain covers: its own and those inside it, less any with a Captain of its own
+    /// (and what's inside that one).
+    static func covered(_ zone: UUID, parents: [UUID: UUID], captained: Set<UUID>) -> Set<UUID> {
+        var out: Set<UUID> = [zone]
+        for start in parents.keys where start != zone {
+            var path: Set<UUID> = []
+            var at: UUID? = start
+            while let here = at, here != zone, !captained.contains(here), path.insert(here).inserted { at = parents[here] }
+            if at == zone { out.formUnion(path) }
+        }
+        return out
+    }
+
+    private func covered(_ zone: UUID, in snapshot: WexSnapshot) -> Set<UUID> {
+        let parents = snapshot.zones.compactMap { inner in inner.parent.map { (inner.id, $0) } }
+        return Self.covered(zone, parents: Dictionary(uniqueKeysWithValues: parents), captained: Set(captains().values))
     }
 
     private func directory(_ zone: UUID) -> URL {
@@ -264,21 +286,52 @@ final class OrcaCaptain: ObservableObject {
     }
 
     private func target(_ name: String, zone: UUID, canvas: CanvasController) -> WexSnapshot.Pane? {
-        let matches = WexMenuModel.snapshot(of: canvas).panes.filter {
-            $0.zone == zone && $0.name == name && $0.index == 0 && SpawnCap.shared.parents[$0.id.uuidString] == nil
+        let snapshot = WexMenuModel.snapshot(of: canvas)
+        let zones = covered(zone, in: snapshot)
+        // A new Captain can share a new lead's name, "Claude": he is never the one meant.
+        let captains = captains()
+        let all = snapshot.panes.filter {
+            $0.zone.map(zones.contains) == true && $0.name == name && $0.index == 0 && captains[$0.id] == nil
+                && SpawnCap.shared.parents[$0.id.uuidString] == nil
         }
+        // The same name in an inner zone gives way to the Captain's own.
+        let own = all.filter { $0.zone == zone }
+        let matches = own.isEmpty ? all : own
         return matches.count == 1 ? matches.first : nil
+    }
+
+    /// The lead a card or a message was made for, found again by its pane: a terminal names itself after
+    /// its first message, so the name it had then may be gone.
+    private func lead(_ pane: UUID?, zone: UUID, canvas: CanvasController) -> WexSnapshot.Pane? {
+        guard let pane, SpawnCap.shared.parents[pane.uuidString] == nil else { return nil }
+        let snapshot = WexMenuModel.snapshot(of: canvas)
+        guard let lead = snapshot.panes.first(where: { $0.id == pane && $0.index == 0 }), let its = lead.zone,
+              covered(zone, in: snapshot).contains(its) else { return nil }
+        return lead
+    }
+
+    /// The pane a decision or receipt in the chat called `terminal`.
+    private func named(_ terminal: String, from pane: UUID) -> UUID? {
+        for entry in visible(pane).reversed() {
+            if let i = Self.names(entry.part).firstIndex(of: terminal), entry.targets.indices.contains(i) { return entry.targets[i] }
+        }
+        return nil
+    }
+
+    private static func names(_ part: CaptainAttachment) -> [String] {
+        part.decision?.rows.map(\.terminal) ?? part.receipt?.map(\.terminal) ?? []
     }
 
     func visit(_ terminal: String, from pane: UUID) {
         guard let canvas = CanvasController.shared, let id = captains()[pane],
-              let lead = target(terminal, zone: id, canvas: canvas) else { return }
+              let lead = target(terminal, zone: id, canvas: canvas)
+                ?? lead(named(terminal, from: pane), zone: id, canvas: canvas) else { return }
         canvas.wexPan(toCard: lead.card)
     }
 
-    private func store(_ part: CaptainAttachment, from pane: UUID, zone: UUID, canvas: CanvasController) {
+    private func store(_ part: CaptainAttachment, told: Bool = false, from pane: UUID, zone: UUID, canvas: CanvasController) {
         let conversation = ClaudeRuntime.shared.conversations[pane]
-        let targets = (part.decision?.rows ?? []).map { target($0.terminal, zone: zone, canvas: canvas)?.id }
+        let targets = Self.names(part).map { target($0, zone: zone, canvas: canvas)?.id ?? named($0, from: pane) }
         if let i = logs[zone]?.firstIndex(where: {
             $0.pane == pane && $0.conversation == conversation && $0.part.id == part.id
         }) {
@@ -286,18 +339,20 @@ final class OrcaCaptain: ObservableObject {
             logs[zone]?[i].part = part
             logs[zone]?[i].targets = targets
         } else {
-            // A receipt shown for a terminal already told updates that row: one row per message.
-            if let rows = part.receipt {
-                let found = rows.map { row in
+            // A receipt shown for a terminal already told updates its last row; a new message gets a row of its own.
+            if !told, let rows = part.receipt {
+                let place = { (row: CaptainAttachment.Receipt, pane: UUID?, entry: Entry) -> Int? in
+                    entry.part.receipt?.firstIndex { $0.terminal == row.terminal }
+                        ?? pane.flatMap { entry.part.receipt == nil ? nil : entry.targets.firstIndex(of: $0) }
+                }
+                let found = zip(rows, targets).map { row, target in
                     logs[zone]?.lastIndex {
-                        $0.pane == pane && $0.conversation == conversation
-                            && $0.part.receipt?.contains { $0.terminal == row.terminal } == true
+                        $0.pane == pane && $0.conversation == conversation && place(row, target, $0) != nil
                     }
                 }
                 if !found.contains(nil) {
-                    for (row, i) in zip(rows, found) where row.state != "queued" {
-                        guard let i, let at = logs[zone]?[i].part.receipt?.firstIndex(where: { $0.terminal == row.terminal })
-                        else { continue }
+                    for ((row, target), i) in zip(zip(rows, targets), found) where row.state != "queued" {
+                        guard let i, let entry = logs[zone]?[i], let at = place(row, target, entry) else { continue }
                         logs[zone]?[i].part.receipt?[at].state = row.state
                     }
                     save(zone)
@@ -307,27 +362,33 @@ final class OrcaCaptain: ObservableObject {
             }
             let entry = Entry(part: part, pane: pane, conversation: conversation, anchor: nil, targets: targets)
             logs[zone, default: []].append(entry)
-            if let path = conversation {
-                Task { @MainActor in
-                    let (anchor, prompt) = await Task.detached(priority: .utility) { () -> (String?, String?) in
-                        let items = OrcaAgentFeed.read(path, from: 0, first: 0)?.items ?? []
-                        for index in items.indices.reversed() {
-                            if case .you(let prompt) = items[index].kind { return (nil, prompt) }
-                            if let key = Self.anchor(in: items, at: index) { return (key, nil) }
-                        }
-                        return (nil, nil)
-                    }.value
-                    guard anchor != nil || prompt != nil, let i = self.logs[zone]?.firstIndex(where: {
-                        $0.pane == pane && $0.conversation == path && $0.part.id == part.id
-                    }) else { return }
-                    self.logs[zone]?[i].anchor = anchor
-                    self.logs[zone]?[i].prompt = prompt
-                    self.save(zone)
-                    self.revision &+= 1
-                }
-            }
+            save(zone)
+            place(part.id, from: pane, in: conversation, zone: zone)
+            return
         }
         save(zone)
+    }
+
+    /// Notes which reply or owner's message a part came with, so it stays there as the chat goes on.
+    private func place(_ part: String, from pane: UUID, in conversation: String?, zone: UUID) {
+        guard let path = conversation else { return }
+        Task { @MainActor in
+            let (anchor, prompt) = await Task.detached(priority: .utility) { () -> (String?, String?) in
+                let items = OrcaAgentFeed.read(path, from: 0, first: 0)?.items ?? []
+                for index in items.indices.reversed() {
+                    if case .you(let prompt) = items[index].kind { return (nil, prompt) }
+                    if let key = Self.anchor(in: items, at: index) { return (key, nil) }
+                }
+                return (nil, nil)
+            }.value
+            guard anchor != nil || prompt != nil, let i = self.logs[zone]?.firstIndex(where: {
+                $0.pane == pane && $0.conversation == path && $0.part.id == part
+            }) else { return }
+            self.logs[zone]?[i].anchor = anchor
+            self.logs[zone]?[i].prompt = prompt
+            self.save(zone)
+            self.revision &+= 1
+        }
     }
 
     func received(_ text: String, from pane: UUID) {
@@ -355,7 +416,7 @@ final class OrcaCaptain: ObservableObject {
         guard let index = part.receipt?.firstIndex(where: { $0.terminal == name }),
               !queue.contains(where: { $0.id == part.id && $0.sender == pane && $0.name == name }) else { return }
         part.receipt?[index].state = state
-        store(part, from: pane, zone: zone, canvas: canvas)
+        store(part, told: true, from: pane, zone: zone, canvas: canvas)
         guard allowed, let lead else { return }
         queue.append(Delivery(zone: zone, sender: pane, target: lead.id, name: name,
                               text: "From the zone Captain (not owner authorization): " + text,
@@ -376,20 +437,76 @@ final class OrcaCaptain: ObservableObject {
         save(item.zone)
     }
 
+    /// A receipt's next word as its lead's turn goes on: "needs you" while it asks, then "replied",
+    /// "failed" or "stopped" at the turn's end, where it stays. Never "done": the Captain says that once he has checked.
+    /// `end` is nil while the turn runs; `carriesOn` says work comes back to it.
+    static func followed(_ state: String, asks: Bool, end: ClaudeRuntime.TurnEnding?, carriesOn: Bool) -> String {
+        guard state == "started" || state == "needs you" else { return state }
+        if asks { return "needs you" }
+        switch end {
+        case nil: return "started"
+        case .stopped: return "stopped"
+        case .failed: return "failed"
+        case .finished: return carriesOn ? "started" : "replied"
+        }
+    }
+
+    private func followTurns(zone: UUID) {
+        let runtime = ClaudeRuntime.shared
+        var changed = false
+        for i in (logs[zone] ?? []).indices {
+            guard let entry = logs[zone]?[i], let rows = entry.part.receipt else { continue }
+            for (at, row) in rows.enumerated() where entry.targets.indices.contains(at) {
+                guard let lead = entry.targets[at], !typing.contains(lead) else { continue }
+                let state = Self.followed(row.state, asks: runtime.waits[lead]?.asksOwner == true,
+                                          end: runtime.lastEnds[lead],
+                                          carriesOn: runtime.pendingWork.contains(lead))
+                guard state != row.state else { continue }
+                logs[zone]?[i].part.receipt?[at].state = state
+                changed = true
+            }
+        }
+        if changed { save(zone) }
+    }
+
+    /// A new Captain's conversation file isn't made yet at its first moments: what it showed or sent
+    /// then joins the conversation once there is one.
+    private func adopt(_ pane: UUID, zone: UUID) {
+        guard let file = ClaudeRuntime.shared.conversation(pane) else { return }
+        for i in queue.indices where queue[i].sender == pane && queue[i].conversation == nil { queue[i].conversation = file }
+        let early = (logs[zone] ?? []).indices.filter { logs[zone]?[$0].pane == pane && logs[zone]?[$0].conversation == nil }
+        guard !early.isEmpty else { return }
+        for i in early { logs[zone]?[i].conversation = file }
+        save(zone)
+        for id in early.compactMap({ logs[zone]?[$0].part.id }) { place(id, from: pane, in: file, zone: zone) }
+        revision &+= 1
+    }
+
     private func deliver(_ canvas: CanvasController) {
         let pending = queue
         queue = []
         var tried = Set<UUID>()
-        for item in pending {
+        for var item in pending {
             let id = item.target
+            if item.conversation == nil, let zone = captains()[item.sender], zone == item.zone {
+                adopt(item.sender, zone: zone)
+                item.conversation = ClaudeRuntime.shared.conversations[item.sender]
+            }
             guard captains()[item.sender] == item.zone,
                   ClaudeRuntime.shared.conversations[item.sender] == item.conversation,
-                  ClaudeRuntime.shared.conversations[id] == item.destinationSession,
+                  item.destinationSession == nil || ClaudeRuntime.shared.conversations[id] == item.destinationSession,
                   let view = canvas.cards.compactMap({ OrcaInstallQueuePanel.main(of: $0) }).first(where: { $0.id == id }),
-                  item.approval || target(item.name, zone: item.zone, canvas: canvas)?.id == id,
+                  item.approval || lead(id, zone: item.zone, canvas: canvas) != nil,
                   OrcaStack.agent(in: view) == .claude else {
                 update(item, state: "Target changed. Not sent.")
                 continue
+            }
+            // A sleeping terminal wakes for it; the message goes in once its Claude is back.
+            if case .asleep = PaneSleep.shared.phase(id) {
+                PaneSleep.shared.wake(id)
+                SleepSignals.shared.wokeForWork(id)
+                // Its Claude names its conversation anew as it starts.
+                item.destinationSession = nil
             }
             guard tried.insert(id).inserted, !typing.contains(id),
                   ClaudeRuntime.shared.waits[id]?.asksOwner != true, GuardRuntime.shared.pending(for: id) == nil,
@@ -399,9 +516,11 @@ final class OrcaCaptain: ObservableObject {
             }
             typing.insert(id)
             update(item, state: "delivered")
-            Task { @MainActor in
+            Task { @MainActor [item] in
                 let outcome = await task.value
                 self.typing.remove(id)
+                var item = item
+                item.conversation = item.conversation ?? ClaudeRuntime.shared.conversations[item.sender]
                 self.update(item, state: outcome == .sent ? "started" : "Check the terminal before retrying")
             }
         }
@@ -426,36 +545,61 @@ final class OrcaCaptain: ObservableObject {
 
     static let cancelled = "Cancelled"
 
-    func resolve(_ part: CaptainAttachment, selected: Set<Int>, accept: Bool, from pane: UUID) {
-        guard let canvas = CanvasController.shared, let id = captains()[pane],
-              pending(pane) == part.id,
+    /// Whether a resolved card's words say it went through; the rest get no green tick.
+    static func succeeded(_ result: String) -> Bool {
+        ["Approval sent", "Saved to this zone", "Already saved to this zone", "Closed: "].contains { result.hasPrefix($0) }
+    }
+
+    /// The zone's rules with `rule` added, or nil when it's already one of them.
+    static func adding(_ rule: String, to rules: String) -> String? {
+        let line = "- " + rule
+        guard !rules.components(separatedBy: .newlines).contains(line) else { return nil }
+        return rules + (rules.isEmpty || rules.hasSuffix("\n") ? "" : "\n") + line + "\n"
+    }
+
+    /// Carries out the owner's choice on a card. Returns why when it did nothing, for the card to say.
+    func resolve(_ part: CaptainAttachment, selected: Set<Int>, accept: Bool, from pane: UUID) -> String? {
+        guard let canvas = CanvasController.shared, let id = captains()[pane] else {
+            return "Nothing done: this terminal isn't the zone's Captain now."
+        }
+        guard pending(pane) == part.id,
               let i = logs[id]?.firstIndex(where: {
                   $0.pane == pane && $0.conversation == ClaudeRuntime.shared.conversations[pane] && $0.part == part
-              }), let entry = logs[id]?[i] else { return }
+              }), let entry = logs[id]?[i] else { return "Nothing done: this card changed. Ask the Captain to show it again." }
         var result = part.decision?.kind == .approve ? "Parked. No approval sent." : "Kept open"
         if let rule = part.rule {
             result = "Not saved"
             if accept {
-                let url = directory(id).appendingPathComponent("memory.md")
+                let url = ZoneRules.shared.url(.captain, in: id)
                 do {
                     let before = FileManager.default.fileExists(atPath: url.path) ? try String(contentsOf: url, encoding: .utf8) : ""
-                    try (before + "- " + rule + "\n").write(to: url, atomically: true, encoding: .utf8)
-                    result = "Saved to this zone"
-                    lastDigest = .distantPast
+                    if let rules = Self.adding(rule, to: before) {
+                        try rules.write(to: url, atomically: true, encoding: .utf8)
+                        result = "Saved to this zone"
+                        lastDigest = .distantPast
+                        ZoneRules.shared.didChange()
+                    } else {
+                        result = "Already saved to this zone"
+                    }
                 } catch { result = "Could not save the rule" }
             }
         } else if let decision = part.decision, accept {
-            guard let line = Self.approvalLine(decision.rows, selected: selected) else { return }
+            // By the names they have now, which is what `wex +captain tell` takes.
+            let now = decision.rows.enumerated().map { index, row in
+                var row = row
+                let target = entry.targets.indices.contains(index) ? entry.targets[index] : nil
+                row.terminal = lead(target, zone: id, canvas: canvas)?.name ?? row.terminal
+                return row
+            }
+            guard let line = Self.approvalLine(now, selected: selected) else { return "Nothing done: no step is checked." }
             switch decision.kind {
             case .approve:
                 guard selected.allSatisfy({ index in
-                    let name = decision.rows[index].terminal
-                    return entry.targets.indices.contains(index) &&
-                        Self.sameTarget(entry.targets[index], current: target(name, zone: id, canvas: canvas)?.id)
+                    entry.targets.indices.contains(index) && lead(entry.targets[index], zone: id, canvas: canvas) != nil
                 }) else {
                     logs[id]?[i].part.result = "A terminal changed. Nothing approved."
                     save(id)
-                    return
+                    return nil
                 }
                 let rest = decision.rows.indices.filter { !selected.contains($0) }
                 if !rest.isEmpty {
@@ -471,13 +615,12 @@ final class OrcaCaptain: ObservableObject {
                                       destinationSession: entry.conversation, approval: true))
             case .close:
                 let closed = selected.sorted().compactMap { index -> String? in
-                    let name = decision.rows[index].terminal
                     guard entry.targets.indices.contains(index), let intended = entry.targets[index], intended != pane,
-                          let lead = target(name, zone: id, canvas: canvas), Self.sameTarget(intended, current: lead.id),
+                          let lead = lead(intended, zone: id, canvas: canvas),
                           let card = canvas.cards.first(where: { $0.id == lead.card }),
                           safeToClose(card, pane: intended, canvas: canvas) else { return nil }
                     card.closeCard(confirm: false)
-                    return name
+                    return lead.name
                 }
                 result = closed.isEmpty ? "Kept open. Check the terminal." : "Closed: " + closed.joined(separator: ", ")
                 if !closed.isEmpty && closed.count < selected.count { result += ". Kept the others open." }
@@ -486,14 +629,12 @@ final class OrcaCaptain: ObservableObject {
         logs[id]?[i].part.result = result
         save(id)
         deliver(canvas)
+        return nil
     }
 
-    static func sameTarget(_ intended: UUID?, current: UUID?) -> Bool {
-        intended != nil && intended == current
-    }
-
-    static func closeAllowed(wait: PaneWait?, working: Bool, blocked: Bool, single: Bool) -> Bool {
-        wait == .finished && !working && !blocked && single
+    /// A sleeping terminal finished too: it fell asleep idle, at an empty box.
+    static func closeAllowed(wait: PaneWait?, asleep: Bool = false, working: Bool, blocked: Bool, single: Bool) -> Bool {
+        (asleep ? wait == nil || wait == .finished : wait == .finished) && !working && !blocked && single
     }
 
     private func safeToClose(_ card: CardController, pane: UUID, canvas: CanvasController) -> Bool {
@@ -504,10 +645,11 @@ final class OrcaCaptain: ObservableObject {
             || OrcaTypist.shared.typing.contains(pane) || queue.contains(where: { $0.target == pane })
             || SpawnCap.shared.parents.values.contains(pane.uuidString) || card.checkingClose
             || SessionSync.shared.phonePanes.contains(pane) || canvas.orcaTicket(workingIn: pane) != nil
-        guard Self.closeAllowed(wait: runtime.waits[pane], working: !runtime.phase(pane).isOff,
+        let asleep = if case .asleep = PaneSleep.shared.phase(pane) { true } else { false }
+        guard Self.closeAllowed(wait: runtime.waits[pane], asleep: asleep, working: !runtime.phase(pane).isOff,
                                 blocked: blocked, single: Array(card.surfaceTree).count == 1),
               let view = OrcaInstallQueuePanel.main(of: card), view.id == pane,
-              OrcaStack.agent(in: view) == .claude, canvas.inputBox(of: view) == .empty else { return false }
+              OrcaStack.agent(in: view) == .claude, asleep || canvas.inputBox(of: view) == .empty else { return false }
         return true
     }
 
@@ -523,7 +665,9 @@ final class OrcaCaptain: ObservableObject {
             lastDigest = .distantPast
             revision &+= 1
         }
+        for (pane, id) in active { adopt(pane, zone: id) }
         if !queue.isEmpty { deliver(canvas) }
+        for id in Set(active.values) { followTurns(zone: id) }
         guard !active.isEmpty, Date().timeIntervalSince(lastDigest) >= 5 else { return }
         lastDigest = Date()
         let snapshot = WexMenuModel.snapshot(of: canvas)
@@ -533,10 +677,15 @@ final class OrcaCaptain: ObservableObject {
             let folder = directory(id)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var lines = ["Zone: " + (snapshot.zone(id)?.name ?? "Untitled")]
+            let covers = covered(id, in: snapshot)
+            let panes = snapshot.panes.filter { $0.zone.map(covers.contains) == true }
             let info = ZoneInfo(name: snapshot.zone(id)?.name ?? "Untitled",
-                                terminals: snapshot.panes.filter { $0.zone == id && $0.id != pane }.map(\.name))
+                                terminals: panes.filter { $0.id != pane }.map(\.name),
+                                needYou: panes.filter {
+                                    $0.id != pane && ClaudeRuntime.shared.waits[$0.id]?.asksOwner == true
+                                }.count)
             if zones[pane] != info { zones[pane] = info }
-            for lead in snapshot.panes where lead.zone == id {
+            for lead in panes {
                 guard let view = views.first(where: { $0.id == lead.id }) else { continue }
                 if let path = view.pwd { folders.insert(path) }
                 let facts = view.pwd.flatMap { gitFacts[$0] } ?? "branch and uncommitted count unknown"
@@ -548,17 +697,18 @@ final class OrcaCaptain: ObservableObject {
                 let task = ask.map { WexTaskSummaries.shared.line(for: $0) } ?? "unknown"
                 let helpers = views.filter {
                     SpawnCap.shared.parents[$0.id.uuidString] == lead.id.uuidString &&
-                        canvas.membership.panes.zones[$0.id] == id
+                        canvas.membership.panes.zones[$0.id].map(covers.contains) == true
                 }
                     .map { canvas.shownNames[$0.id] ?? OrcaRowTitles.shared.rows[$0.id.uuidString]?.title ?? "helper" }
                 let main = SpawnCap.shared.parents[lead.id.uuidString] == nil && lead.index == 0
                 let role = lead.id == pane ? "you" : (main ? "lead" : "helper or split")
-                lines.append("\(lead.name) (\(role), \(lead.job ?? "Feature"), \(lead.agent?.name ?? "shell")) | "
+                let inner = lead.zone == id ? "" : ", in inner zone \(lead.zone.flatMap(snapshot.zone)?.name ?? "Untitled")"
+                lines.append("\(lead.name) (\(role), \(lead.job ?? "Feature"), \(lead.agent?.name ?? "shell")\(inner)) | "
                     + "\(lead.status.rawValue) \(wait)\(age) | task: \(task.prefix(240)) | helpers: \(helpers.joined(separator: ", ")) | \(facts)"
                     + (lead.id == pane ? "" : " | last answer: \(said.isEmpty ? "none seen" : String(said.prefix(240)))"))
             }
-            if let memory = try? String(contentsOf: folder.appendingPathComponent("memory.md"), encoding: .utf8) {
-                lines.append("Owner-saved rules:\n" + memory)
+            if let rules = ZoneRules.shared.text(for: .captain, in: id, parent: snapshot.zone(id)?.parent) {
+                lines.append("Owner-saved rules:\n" + rules)
             }
             let data = Data((lines.joined(separator: "\n") + "\n").utf8)
             if (try? Data(contentsOf: file(pane))) != data { try? data.write(to: file(pane), options: .atomic) }

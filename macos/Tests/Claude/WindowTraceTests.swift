@@ -282,6 +282,9 @@ struct TraceStyleTests {
         #expect(TracePhase.racing(since: Date(), subagents: true).subagentsOnly)
         #expect(!TracePhase.racing(since: Date()).subagentsOnly)
         #expect(!TracePhase.off.subagentsOnly)
+        #expect(TracePhase.racing(since: Date()).inTurn)
+        #expect(!TracePhase.racing(since: Date(), subagents: true).inTurn)
+        #expect(!TracePhase.off.inTurn)
     }
 }
 #endif

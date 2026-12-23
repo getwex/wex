@@ -19,8 +19,16 @@ final class CanvasCloseCheck {
         case closes, keeps, ask(HookAgent)
     }
 
+    /// A terminal checked on its own: the others in its card stay open.
+    struct Split {
+        let card: CardController
+        let pane: Ghostty.SurfaceView
+    }
+
     /// Panes asked that haven't answered, each with its card.
     private var asked: [UUID: CardController] = [:]
+    /// The asked panes that close alone, not with their card.
+    private var alone: Set<UUID> = []
 
     static func pane(_ id: UUID) -> Pane {
         guard let agent = LastSessionStore.shared.agent(in: id) else { return .closes }
@@ -58,12 +66,13 @@ final class CanvasCloseCheck {
 
     /// `offered`: Lostty's skills were offered already, so a missing one
     /// leaves its agent unanswered rather than asking again.
-    func run(_ cards: [CardController], window: NSWindow, offered: Bool = false) {
+    func run(_ cards: [CardController], splits: [Split] = [], window: NSWindow, offered: Bool = false) {
         let plans = cards.map { card in (card, card.surfaceTree.map { ($0.id, Self.pane($0.id)) }) }
-        let agents = Set(plans.flatMap { $0.1 }.compactMap { if case .ask(let agent) = $0.1 { agent } else { nil } })
+        let lone = splits.map { ($0, Self.pane($0.pane.id)) }
+        let agents = Set((plans.flatMap { $0.1.map(\.1) } + lone.map(\.1)).compactMap { if case .ask(let agent) = $0 { agent } else { nil } })
         let missing = agents.filter { !Self.skillInstalled(for: $0) }
         guard missing.isEmpty || offered else {
-            offerSkills(window: window) { [weak self] in self?.run(cards, window: window, offered: true) }
+            offerSkills(window: window) { [weak self] in self?.run(cards, splits: splits, window: window, offered: true) }
             return
         }
         for (card, panes) in plans {
@@ -75,12 +84,8 @@ final class CanvasCloseCheck {
             }
             card.checkingClose = true
             for (id, agent) in ask {
-                asked[id] = card
-                if PaneSleep.shared.phase(id) == nil {
-                    PaneTyping.type(id, [.text(Self.prompt(for: agent)), .enter])
-                } else {
-                    askAwake(id, agent)
-                }
+                alone.remove(id)
+                self.ask(id, agent, in: card)
             }
             let ids = ask.map(\.0)
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.timeout) { [weak self, weak card] in
@@ -89,6 +94,30 @@ final class CanvasCloseCheck {
                     self.stop(card)
                 }
             }
+        }
+        for (split, plan) in lone {
+            let id = split.pane.id
+            switch plan {
+            case .keeps: continue
+            case .closes: Self.close(split.pane)
+            case .ask(let agent):
+                alone.insert(id)
+                ask(id, agent, in: split.card)
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.timeout) { [weak self] in
+                    MainActor.assumeIsolated {
+                        if self?.alone.remove(id) != nil { self?.asked[id] = nil }
+                    }
+                }
+            }
+        }
+    }
+
+    private func ask(_ id: UUID, _ agent: HookAgent, in card: CardController) {
+        asked[id] = card
+        if PaneSleep.shared.phase(id) == nil {
+            PaneTyping.type(id, [.text(Self.prompt(for: agent)), .enter])
+        } else {
+            askAwake(id, agent)
         }
     }
 
@@ -113,6 +142,10 @@ final class CanvasCloseCheck {
             if value == "done" { Self.close(surface) }
             return
         }
+        if alone.remove(surface.id) != nil {
+            if value == "done" { Self.close(surface) }
+            return
+        }
         guard value == "done" else {
             stop(card)
             return
@@ -132,7 +165,7 @@ final class CanvasCloseCheck {
 
     /// The card stays open: forget its other panes' answers.
     private func stop(_ card: CardController) {
-        asked = asked.filter { $0.value !== card }
+        asked = asked.filter { $0.value !== card || alone.contains($0.key) }
         card.checkingClose = false
     }
 

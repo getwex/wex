@@ -148,6 +148,9 @@ final class NewWindowPrompt: ObservableObject, Identifiable {
     /// The agent card's jobs: None first (key 0), then `jobs` (keys 1-4).
     static let cardJobs: [String?] = [nil] + jobs.map(Optional.some)
 
+    /// Whether `agent` can take `job`: a Captain's chat reads only Claude.
+    static func takes(_ job: String?, _ agent: TerminalAgent?) -> Bool { job != "Captain" || agent == .claude }
+
     /// A Finder panel for a folder the list doesn't show; the folder picked
     /// starts like one clicked in the list.
     func browse() {
@@ -164,8 +167,17 @@ final class NewWindowPrompt: ObservableObject, Identifiable {
         }
     }
 
+    /// The zone's own agent and job (`CanvasZone.startsWith`, `startsJob`)
+    /// are the ones lit at first; nil leaves the usual one.
+    func prefer(agent: String?, job: String?) {
+        if let agent, let index = Self.choices.firstIndex(of: TerminalAgent(rawValue: agent)) { clickedAgent = index }
+        guard let job else { return }
+        if let index = Self.cardJobs.firstIndex(of: job.isEmpty ? nil : job) { cardJob = index }
+        if let index = Self.jobs.firstIndex(of: job) { jobIndex = index }
+    }
+
     func pickJob(_ index: Int) {
-        guard Self.jobs.indices.contains(index) else { return }
+        guard Self.jobs.indices.contains(index), Self.takes(Self.jobs[index], agentChoice) else { return }
         if index != jobIndex { Self.tap() }
         jobIndex = index
         if Self.split(query).job != nil { dropTyped(agent: false) }
@@ -224,8 +236,13 @@ final class NewWindowPrompt: ObservableObject, Identifiable {
             guard Self.choices.indices.contains(index), clickedAgent != index else { return }
             clickedAgent = index
             agentDone = false
+            if !Self.takes(Self.cardJobs[cardJob], Self.choices[index]) {
+                cardJob = 1
+                jobDone = false
+            }
         case .job:
-            guard Self.cardJobs.indices.contains(index), cardJob != index else { return }
+            guard Self.cardJobs.indices.contains(index), cardJob != index,
+                  Self.takes(Self.cardJobs[index], Self.choices[clickedAgent]) else { return }
             cardJob = index
             jobDone = false
         case .start: return
@@ -359,8 +376,11 @@ final class NewWindowPrompt: ObservableObject, Identifiable {
     var folderQuery: String { typedFolder(query) }
     /// The agent the popup will start: the one typed, else the one clicked.
     var agentChoice: TerminalAgent? { Self.split(query).agent ?? Self.choices[clickedAgent] }
-    /// The job the popup will start on: the one typed, else the one picked.
-    var jobChoice: Int { Self.split(query).job ?? jobIndex }
+    /// The job the popup will start on: the one typed, else the one picked; Feature if the agent can't take it.
+    var jobChoice: Int {
+        let job = Self.split(query).job ?? jobIndex
+        return Self.takes(Self.jobs[job], agentChoice) ? job : 0
+    }
 
     /// What's typed, less the agent's or the job's word: a click gives way to it.
     private func dropTyped(agent: Bool) {
@@ -571,7 +591,9 @@ final class NewWindowPrompt: ObservableObject, Identifiable {
             case 126: selected = max(selected - 1, 0)
             case 48:
                 let step = event.modifierFlags.contains(.shift) ? Self.jobs.count - 1 : 1
-                jobIndex = (jobIndex + step) % Self.jobs.count
+                var next = jobChoice
+                repeat { next = (next + step) % Self.jobs.count } while !Self.takes(Self.jobs[next], agentChoice)
+                jobIndex = next
             case 53:
                 if searching {
                     query = ""
@@ -646,8 +668,11 @@ final class NewWindowPrompt: ObservableObject, Identifiable {
         case 48 where row == .start && !shift: focus(.agent)
         case 48 where shift, 126: backward()
         case 48, 125: forward(skipGreen: false)
-        case 123: selectInRow((lit + count - 1) % count)
-        case 124: selectInRow((lit + 1) % count)
+        case 123, 124:
+            let step = event.keyCode == 124 ? 1 : count - 1
+            var next = (lit + step) % count
+            while row == .job, !Self.takes(Self.cardJobs[next], Self.choices[clickedAgent]) { next = (next + step) % count }
+            selectInRow(next)
         default:
             if typed == "\r" {
                 enter()

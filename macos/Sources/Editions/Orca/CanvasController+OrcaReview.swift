@@ -168,14 +168,16 @@ extension CanvasController {
 
     // MARK: Visual cards
 
-    /// Whether `event` lands on Wex's page popup while it's open.
+    /// Whether `event` lands on Wex's page popup or a zone's settings while open.
     func orcaPopupTakes(_ event: NSEvent) -> Bool {
         event.window === window && orcaPopupCovers(event.locationInWindow)
     }
 
-    /// Whether Wex's open page popup covers `point`, in the window: a terminal under it takes no click.
+    /// Whether Wex's open page popup or a zone's settings cover `point`, in the window: a terminal under them
+    /// takes no click.
     func orcaPopupCovers(_ point: NSPoint) -> Bool {
-        (window?.contentView as? WexCanvasContent)?.pagePopup.covers(point) == true
+        guard let content = window?.contentView as? WexCanvasContent else { return false }
+        return content.pagePopup.covers(point) || content.zoneSettings.covers(point)
     }
 
     /// A pinch over a page (a visual card's, or anywhere over the side

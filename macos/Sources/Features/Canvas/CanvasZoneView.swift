@@ -1,6 +1,5 @@
 #if os(macOS)
 import AppKit
-import SwiftUI
 
 /// The canvas's zones, behind every card: the document's first subview,
 /// as big as it. Takes clicks only on a zone's edges, so the marquee,
@@ -46,6 +45,7 @@ final class CanvasZoneLayer: NSView {
             let parent = zone.parent.flatMap { id in zones.first { $0.id == id } }
             let style = WexCanvas.ZoneStyle(color: parent?.color ?? zone.color, sub: parent != nil)
             view.show(zone, style: style)
+            view.hovered = { [weak title] in title?.gear.nearby = $0 }
             title.show(zone, style: style)
             return (view: view, title: title)
         }
@@ -55,6 +55,16 @@ final class CanvasZoneLayer: NSView {
 
     func showSettings(_ id: UUID) {
         titles[id]?.label.showSettings()
+    }
+
+    /// Lights the gear of the zone whose settings are open, no other.
+    func markSettings(_ id: UUID?) {
+        for (zone, title) in titles { title.gear.isOn = zone == id }
+    }
+
+    /// The zone whose gear is at `point` in the window.
+    func gear(at point: CGPoint) -> (id: UUID, view: CanvasZoneGear)? {
+        titles.first { $0.value.gear.bounds.contains($0.value.gear.convert(point, from: nil)) }.map { ($0.key, $0.value.gear) }
     }
 }
 
@@ -76,6 +86,8 @@ final class CanvasZoneView: NSView {
     /// a browser draws wex's 2pt at 60% as 2.4px.
     private let edge = CAShapeLayer()
     private var style: WexCanvas.ZoneStyle?
+    /// Told when the pointer comes into the zone, and leaves it.
+    var hovered: (Bool) -> Void = { _ in }
 
     init(id: UUID, canvas: CanvasController) {
         super.init(frame: .zero)
@@ -92,6 +104,7 @@ final class CanvasZoneView: NSView {
             handles.append(handle)
             addSubview(handle)
         }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }
 
     @available(*, unavailable)
@@ -103,6 +116,9 @@ final class CanvasZoneView: NSView {
         let hit = super.hitTest(point)
         return hit === self ? nil : hit
     }
+
+    override func mouseEntered(with event: NSEvent) { hovered(true) }
+    override func mouseExited(with event: NSEvent) { hovered(false) }
 
     /// wex's zone frame (`WexCanvas.ZoneStyle`).
     func show(_ zone: CanvasZone, style: WexCanvas.ZoneStyle) {
@@ -140,11 +156,16 @@ final class CanvasZoneView: NSView {
 /// and no wider than the zone. Only the label takes clicks.
 final class CanvasZoneTitle: NSView {
     let label: CanvasZoneLabel
+    let gear = CanvasZoneGear()
 
     init(id: UUID, canvas: CanvasController) {
         label = CanvasZoneLabel(id: id, canvas: canvas)
         super.init(frame: .zero)
         addSubview(label)
+        addSubview(gear)
+        gear.target = label
+        gear.action = #selector(CanvasZoneLabel.showSettings)
+        label.gear = gear
     }
 
     @available(*, unavailable)
@@ -160,17 +181,174 @@ final class CanvasZoneTitle: NSView {
     /// A sub-zone shows its own name alone, without its project's.
     func show(_ zone: CanvasZone, style: WexCanvas.ZoneStyle) {
         label.show(zone.shownName, style: style)
+        gear.name = zone.shownName
         let origin = style.labelOrigin
+        // As tall as the gear, the label where it was.
+        let height = max(label.pillSize.height, CanvasZoneGear.side)
         frame = CGRect(
-            x: zone.frame.minX + origin.x, y: zone.frame.minY + origin.y,
-            width: max(0, zone.frame.width - origin.x), height: label.pillSize.height)
+            x: zone.frame.minX + origin.x, y: zone.frame.minY + origin.y - (height - label.pillSize.height) / 2,
+            width: max(0, zone.frame.width - origin.x), height: height)
         needsLayout = true
     }
 
     override func layout() {
         super.layout()
         let size = label.pillSize
-        label.frame = CGRect(x: 0, y: 0, width: min(size.width, bounds.width), height: size.height)
+        let room = max(0, bounds.width - CanvasZoneGear.gap - CanvasZoneGear.side)
+        label.frame = CGRect(x: 0, y: (bounds.height - size.height) / 2, width: min(size.width, room), height: size.height)
+        gear.frame = CGRect(x: label.frame.maxX + CanvasZoneGear.gap, y: (bounds.height - CanvasZoneGear.side) / 2,
+                            width: CanvasZoneGear.side, height: CanvasZoneGear.side)
+    }
+}
+
+/// The gear beside a zone's name: opens its settings. It turns and lights up
+/// under the pointer, says what it is, and stays amber while they're open.
+final class CanvasZoneGear: NSButton {
+    static let side: CGFloat = 26
+    static let gap: CGFloat = 5
+    private static let icon: CGFloat = 15
+
+    var name = "" { didSet { setAccessibilityLabel("\(name) zone settings") } }
+    var isOn = false {
+        didSet {
+            guard isOn != oldValue else { return }
+            // The page over it takes the pointer, so it's never told it left.
+            inside = false
+            paint()
+        }
+    }
+    /// The pointer is in the zone.
+    var nearby = false { didSet { if nearby != oldValue { paint() } } }
+    private var inside = false { didSet { if inside != oldValue { paint(); showHint() } } }
+    private var down = false { didSet { paint() } }
+    private let tile = CALayer()
+    private let mark = CAShapeLayer()
+    private let hint = CanvasZoneHint(text: "Zone settings")
+    private var hintSoon: DispatchWorkItem?
+
+    init() {
+        let bounds = CGRect(x: 0, y: 0, width: Self.side, height: Self.side)
+        super.init(frame: bounds)
+        isBordered = false
+        title = ""
+        wantsLayer = true
+        clipsToBounds = false
+        tile.frame = bounds
+        tile.cornerRadius = 7
+        let size = Self.icon / ZoneGlyph.gear.side
+        mark.frame = bounds.insetBy(dx: (Self.side - Self.icon) / 2, dy: (Self.side - Self.icon) / 2)
+        mark.path = ZoneGlyph.gear.path.applying(CGAffineTransform(scaleX: size, y: size)).cgPath
+        mark.fillColor = nil
+        mark.lineWidth = 1.5 * size
+        mark.lineCap = .round
+        mark.lineJoin = .round
+        tile.addSublayer(mark)
+        layer?.addSublayer(tile)
+        hint.isHidden = true
+        addSubview(hint)
+        paint()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func layout() {
+        super.layout()
+        hint.setFrameOrigin(CGPoint(x: Self.side + 10, y: (Self.side - hint.frame.height) / 2))
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        // Not `.inVisibleRect`: unclipped, for the hint, that's far wider than the gear.
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { inside = true }
+    override func mouseExited(with event: NSEvent) { inside = false }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        down = true
+        super.mouseDown(with: event)
+        down = false
+    }
+
+    override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
+        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+        inside = false
+        return super.sendAction(action, to: target)
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        paint()
+    }
+
+    private func showHint() {
+        hintSoon?.cancel()
+        guard inside, !isOn else {
+            hint.isHidden = true
+            return
+        }
+        let soon = DispatchWorkItem { [weak self] in self?.hint.isHidden = false }
+        hintSoon = soon
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: soon)
+    }
+
+    private func paint() {
+        let lit = NSColor(losttyHex: 0xF4F1F6)
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.12)
+        // Drawn finer than the screen, for a zoomed-in canvas.
+        mark.contentsScale = (window?.backingScaleFactor ?? 2) * 2
+        mark.strokeColor = (isOn ? NSColor(losttyHex: 0xE0A93B) : inside || down ? lit
+            : NSColor(losttyHex: nearby ? 0xA39CAA : 0x766F7F)).cgColor
+        tile.backgroundColor = (isOn ? NSColor(losttyHex: 0xE0A93B).withAlphaComponent(0.16)
+            : lit.withAlphaComponent(down ? 0.18 : inside ? 0.1 : 0)).cgColor
+        tile.setAffineTransform(down && !still ? CGAffineTransform(scaleX: 0.93, y: 0.93) : .identity)
+        CATransaction.setAnimationDuration(0.35)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.25, 0.8, 0.3, 1))
+        mark.setAffineTransform(still ? .identity : CGAffineTransform(rotationAngle: isOn ? .pi / 3 : inside ? .pi / 6 : 0))
+        CATransaction.commit()
+    }
+}
+
+/// A small label with a point at its left, for the control it's beside.
+final class CanvasZoneHint: NSView {
+    private let text: NSAttributedString
+
+    init(text: String) {
+        self.text = NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor(losttyHex: 0xF4F1F6),
+        ])
+        super.init(frame: CGRect(x: 0, y: 0, width: ceil(self.text.size().width) + 28, height: 28))
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let box = CGRect(x: 5.5, y: 0.5, width: bounds.width - 6, height: bounds.height - 1)
+        let shape = NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8)
+        let point = NSBezierPath()
+        point.move(to: CGPoint(x: 5.5, y: 9.5))
+        point.line(to: CGPoint(x: 0.7, y: 14))
+        point.line(to: CGPoint(x: 5.5, y: 18.5))
+        NSColor(losttyHex: 0x2C2833).setStroke()
+        NSColor(losttyHex: 0x211E26).setFill()
+        shape.fill()
+        shape.stroke()
+        point.fill()
+        CGRect(x: 5, y: 10, width: 1.5, height: 8).fill()
+        point.stroke()
+        text.draw(at: CGPoint(x: 5 + (bounds.width - 5 - text.size().width) / 2, y: (bounds.height - text.size().height) / 2))
     }
 }
 
@@ -192,7 +370,8 @@ final class CanvasZoneLabel: NSView {
     /// Where a drag started on the document, and how far the zone has
     /// been allowed to follow it.
     private var drag: (start: CGPoint, allowed: CGSize, moved: Bool)?
-    private var settings: NSPopover?
+    /// What its settings open out of.
+    fileprivate(set) weak var gear: CanvasZoneGear?
 
     init(id: UUID, canvas: CanvasController) {
         self.id = id
@@ -287,35 +466,14 @@ final class CanvasZoneLabel: NSView {
     }
 
     @objc func showSettings() {
-        guard let canvas, let zone = canvas.model.zone(id) else { return }
-        if let settings, settings.isShown {
-            settings.close()
-            return
-        }
-        let id = id
-        let popover = NSPopover()
-        // Not transient: a folder picker opened from it mustn't close it.
-        popover.behavior = .semitransient
-        let host = NSHostingController(rootView: CanvasZoneSettings(
-            zone: zone,
-            project: zone.parent.flatMap { canvas.model.zone($0) },
-            members: canvas.memberTitles(of: id),
-            update: { [weak canvas] change in canvas?.updateZone(id, change) },
-            zoomToZone: { [weak self] in self?.zoomToZone() },
-            remove: { [weak self] in self?.removeZone() }))
-        host.sizingOptions = [.preferredContentSize]
-        popover.contentViewController = host
-        popover.show(relativeTo: bounds, of: self, preferredEdge: .maxY)
-        settings = popover
+        (window?.contentView as? WexCanvasContent)?.zoneSettings.open(id, from: gear ?? self)
     }
 
     @objc private func zoomToZone() {
-        settings?.close()
         canvas?.zoomToZone(id)
     }
 
     @objc private func removeZone() {
-        settings?.close()
         canvas?.removeZone(id)
     }
 

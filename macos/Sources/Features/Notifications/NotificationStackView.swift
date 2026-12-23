@@ -236,8 +236,6 @@ private struct NotificationBubble: View {
     private static let dismissDistance: CGFloat = 80
     private let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
 
-    private var showingChanges: Bool { expanded && !item.changes.isEmpty }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 10) {
@@ -265,43 +263,35 @@ private struct NotificationBubble: View {
                         .foregroundStyle(LosttyTheme.textSecondary)
                         .lineLimit(hovering ? nil : 2)
                         .fixedSize(horizontal: false, vertical: true)
+                    if let title = item.checkTitle {
+                        NotificationCheck(title: title, checked: item.checked) { center.toggleCheck(item.id) }
+                            .padding(.top, 8)
+                    }
                     if item.actionTitle != nil || item.secondaryTitle != nil || !item.changes.isEmpty {
                         HStack(spacing: 6) {
                             if let actionTitle = item.actionTitle, let action = item.action {
                                 Button(actionTitle) { action() }
-                                    .buttonStyle(.plain)
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 4)
-                                    .background(Capsule().fill(LosttyTheme.accent))
+                                    .buttonStyle(NotificationPill(prominent: true))
                             }
                             if let title = item.secondaryTitle, let action = item.secondaryAction {
                                 Button(title) { action() }
-                                    .buttonStyle(.plain)
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(LosttyTheme.textPrimary)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 4)
-                                    .background(Capsule().fill(LosttyTheme.textPrimary.opacity(0.07)))
+                                    .buttonStyle(NotificationPill(prominent: false))
                             }
                             if !item.changes.isEmpty {
-                                UpdateChangesButton(count: item.changes.count, expanded: $expanded)
+                                UpdateChangesButton(count: item.changes.count, expanded: expanded, action: toggleChanges)
                             }
                         }
                         .padding(.top, 6)
                     }
                 }
             }
-            if showingChanges {
-                UpdateChangesList(changes: item.changes, maxHeight: maxListHeight)
-                    .padding(.top, 10)
-                    .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .top)))
+            if !item.changes.isEmpty {
+                UpdateChangesDrawer(changes: item.changes, maxHeight: maxListHeight, expanded: expanded)
             }
         }
         .padding(12)
-        .frame(width: showingChanges ? 380 : 320, alignment: .leading)
-        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.85), value: showingChanges)
+        // Fixed width for bubbles with a change list so text and buttons stay still during motion.
+        .frame(width: item.changes.isEmpty ? 320 : 368, alignment: .leading)
         .contentShape(shape)
         .onTapGesture { open() }
         .glass(in: shape)
@@ -336,6 +326,12 @@ private struct NotificationBubble: View {
         .onDisappear { watchScroll(false) }
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "Dismiss") { center.dismiss(item.id) }
+    }
+
+    private func toggleChanges() {
+        withAnimation(reduceMotion ? nil : UpdateChangesDrawer.motion) {
+            expanded.toggle()
+        }
     }
 
     private func open() {
@@ -387,6 +383,7 @@ private struct NotificationBubble: View {
         case .enteredZone: "envelope.fill"
         case .keptWorktree: "arrow.triangle.branch"
         case .silentStop: "pause"
+        case .testCopies: "trash.fill"
         }
     }
 
@@ -397,6 +394,83 @@ private struct NotificationBubble: View {
         case .failure: LosttyTheme.danger
         case .update: LosttyTheme.accent
         }
+    }
+}
+
+/// A bubble's button: brighter under the pointer, deeper while pressed.
+private struct NotificationPill: ButtonStyle {
+    let prominent: Bool
+
+    func makeBody(configuration: Configuration) -> some View { Pill(prominent: prominent, configuration: configuration) }
+
+    private struct Pill: View {
+        let prominent: Bool
+        let configuration: Configuration
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(prominent ? .white : LosttyTheme.textPrimary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(prominent ? LosttyTheme.accent : LosttyTheme.textPrimary.opacity(hovering ? 0.14 : 0.07)))
+                .brightness(configuration.isPressed ? -0.1 : hovering && prominent ? 0.07 : 0)
+                .animation(.easeOut(duration: 0.12), value: hovering)
+                .animation(.easeOut(duration: 0.09), value: configuration.isPressed)
+                .onChange(of: configuration.isPressed) { _, pressed in if pressed { settingsHaptic() } }
+                .settingsPointer($hovering)
+        }
+    }
+}
+
+/// A bubble's checkbox; its words toggle it too.
+private struct NotificationCheck: View {
+    let title: String
+    let checked: Bool
+    let toggle: () -> Void
+    @State private var hovering = false
+    @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let box = RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+        Button {
+            settingsHaptic()
+            toggle()
+        } label: {
+            HStack(spacing: 7) {
+                box.fill(checked ? LosttyTheme.accent : LosttyTheme.textPrimary.opacity(hovering ? 0.12 : 0.04))
+                    .overlay(box.strokeBorder(
+                        checked ? .clear : hovering ? LosttyTheme.textPrimary.opacity(0.7) : LosttyTheme.textSecondary, lineWidth: 1.2))
+                    .overlay {
+                        if checked {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white)
+                                .transition(reduceMotion ? .identity : .scale(scale: 0.4).combined(with: .opacity))
+                        }
+                    }
+                    .frame(width: 15, height: 15)
+                Text(title)
+                    .font(.system(size: 12))
+                    .foregroundStyle(hovering || checked ? LosttyTheme.textPrimary : LosttyTheme.textSecondary)
+            }
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(SettingsPress())
+        .focused($focused)
+        .focusEffectDisabled()
+        .overlay(RoundedRectangle(cornerRadius: 6)
+            .strokeBorder(LosttyTheme.accent.opacity(focused ? 0.8 : 0), lineWidth: 2)
+            .padding(.horizontal, -4)
+            .allowsHitTesting(false))
+        .settingsPointer($hovering)
+        .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.65), value: checked)
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .accessibilityLabel(title)
+        .accessibilityValue(checked ? "checked" : "unchecked")
     }
 }
 

@@ -55,6 +55,10 @@ extension CanvasController {
             WexPages.shared.finish(feature, pane: pane)
             return
         }
+        if case .cleanup(let copies, let feature) = report {
+            LosttyNotifications.shared.askToDelete(copies, of: feature, pane: pane)
+            return
+        }
         let actor = model.ticketRole(of: pane, panes: membership.panes)
         guard let actor, let reported = TicketQueue.applying(
             report, from: actor, to: tickets, in: model, newKey: { nextTicketKey(in: $0, take: true) }) else {

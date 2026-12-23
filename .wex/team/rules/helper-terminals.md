@@ -7,7 +7,9 @@ Everything you open for a feature ends with it: helper terminals, debug windows,
   one when you move on.
 - Send follow-ups to the same helper. Don't open a new one for the next round.
 - End the feature once it's installed, or the owner parks it: `wex +feature done`
-  (or `parked`). Its helpers close, its debug windows quit, its pages dim. Wex
+  (or `parked`). Its helpers close, its debug windows quit, its pages dim. After `done`
+  Wex asks the owner to delete the debug windows' folders (or deletes them, if they said to from
+  now on); `parked` queues them in `pending-deletions.md`. Wex
   reminds you when the installer says your work is installed.
 - Something left, such as a fix not yet confirmed? Run it once that's settled.
 - A helper you still need for what's next: `wex +feature keep '<id>' "<why>"` first.

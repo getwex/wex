@@ -13,7 +13,8 @@
 #                                            input there; `door canvas` sends it back
 #   debug-window.sh <name> tmux <args...>    its own tmux server, never the shared `tmux -L lostty`
 #   debug-window.sh <name> ax <args...> | pid | front | quit | clean
-# Never touches /Applications/Wex.app. Never deletes: `clean` queues its folder in pending-deletions.md.
+# Never touches /Applications/Wex.app. Never deletes: `clean` queues its folder in pending-deletions.md,
+# and after `wex +feature done` in the terminal that opened it, Wex asks the owner to delete it.
 NAME=${1:?give the window a name}; CMD=${2:?give a command}; shift 2
 D=${0:A:h}
 WT=$(git -C $D rev-parse --show-toplevel)
@@ -31,8 +32,10 @@ mkdir -p $S
 launch() {
   cd $R/home
   rm -f $R/door.out
+  # login(1) gives each terminal the owner's real HOME back; this puts the copy's own in its place.
+  grep -qs '^export HOME=' .zshenv || print -r -- "export HOME=${(q)R}/home" >> .zshenv
   # LLVM_PROFILE_FILE: Debug builds have coverage on; without it each terminal writes a default.profraw.
-  env -i LLVM_PROFILE_FILE=/dev/null WEX_TEST_DOOR=$R/door HOME=$R/home CFFIXED_USER_HOME=$R/home \
+  env -i LLVM_PROFILE_FILE=/dev/null WEX_TEST_DOOR=$R/door HOME=$R/home CFFIXED_USER_HOME=$R/home XDG_CACHE_HOME=$R/home/.cache \
     CLAUDE_CONFIG_DIR=$R/home/.claude ZDOTDIR=$R/home TMUX_TMPDIR=$T USER=$USER LOGNAME=$LOGNAME \
     SHELL=/bin/zsh TERM=xterm-256color PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin LANG=en_US.UTF-8 \
     $A/Contents/MacOS/wex-$NAME > $R/app.log 2>&1 &
@@ -56,7 +59,7 @@ start)
   [ -s $S/pid ] && kill -0 $(cat $S/pid) 2>/dev/null && { echo "already open: $(cat $S/pid)"; exit 1; }
   B=$WT/macos/build/Debug/Wex.app; [ -d $B ] || B=$WT/macos/build/Debug/Lostty.app
   [ -d $B ] || { echo "no Debug build in $WT/macos/build/Debug: build it first"; exit 1; }
-  # Whose it is: `wex +feature done` in that terminal quits it and queues its cleanup.
+  # Whose it is: `wex +feature done` in that terminal quits it, and Wex asks to delete its folders.
   print -r -- "${WEX_SURFACE:-$LOSTTY_SURFACE}" > $S/opener; print -r -- "$D/debug-window.sh" > $S/script
   mkdir -p $R/home $T && ditto $B $A || exit 1
   P=$A/Contents/Info.plist

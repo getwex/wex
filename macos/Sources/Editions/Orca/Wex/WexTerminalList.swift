@@ -3,8 +3,8 @@ import Combine
 import SwiftUI
 
 /// The side menu's terminal list: grouped by zone or by status, a zone's page, what's selected and
-/// folded. A row pans the canvas to its card, zoom and focus unchanged (the artifact's `render`,
-/// `jump`, `openZone`).
+/// folded. A click on a terminal's row selects it, ⇧-click the rows up to it, and a double-click pans
+/// the canvas to its card, zoom and focus unchanged (the artifact's `render`, `jump`, `openZone`).
 @MainActor
 final class WexListModel: ObservableObject {
     enum Mode { case zone, status }
@@ -18,6 +18,8 @@ final class WexListModel: ObservableObject {
     @Published var mode = Mode.zone
     @Published private(set) var page: UUID?
     @Published var selection: Selection?
+    /// The terminals picked by clicks in the side menu; `selection` is where a ⇧-click's range starts.
+    @Published private(set) var picked: Set<UUID> = []
     @Published private(set) var folded: Set<String>
     /// The terminals whose pages show under their rows.
     @Published private(set) var expanded: Set<UUID>
@@ -175,7 +177,7 @@ final class WexListModel: ObservableObject {
         // A click on the card already focused changes no focus, and still selects its row.
         clicks = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             guard let self, let canvas = self.canvas, event.window === canvas.window,
-                  let content = canvas.window?.contentView as? WexCanvasContent, !content.pagePopup.covers(event.locationInWindow),
+                  let content = canvas.window?.contentView as? WexCanvasContent, !canvas.orcaPopupCovers(event.locationInWindow),
                   let surface = Optional(content.surface),
                   surface.bounds.contains(surface.convert(event.locationInWindow, from: nil)) else { return event }
             DispatchQueue.main.async {
@@ -187,6 +189,7 @@ final class WexListModel: ObservableObject {
     }
 
     private func followCanvas() {
+        picked = []
         model.refresh()
         guard let card = canvas?.focusedCard, let focused = card.focusedSurface?.id else { return }
         // A helper has no row: its card's main terminal's is selected.
@@ -222,10 +225,63 @@ final class WexListModel: ObservableObject {
         }
     }
 
-    /// A terminal's row: selects it, pans to its card, and flashes the whole card.
-    func activate(pane id: UUID) {
+    /// A click on a terminal's row: selects it, a second one goes to it, and with ⇧ every row from
+    /// the selected one to it.
+    func click(pane id: UUID, event: NSEvent? = NSApp.currentEvent) {
+        // A right-click, or a ⌃-click, opens the row's menu: what's picked stays.
+        if let event, [.rightMouseDown, .rightMouseUp].contains(event.type) || event.modifierFlags.contains(.control) { return }
+        let mouse = event.flatMap { [.leftMouseDown, .leftMouseUp].contains($0.type) ? $0 : nil }
+        if mouse?.modifierFlags.contains(.shift) == true, case .pane(let from) = selection {
+            let range = Self.range(from: from, to: id, in: shownPanes)
+            if !range.isEmpty {
+                picked = Set(range)
+                recipesOpen = false
+                return
+            }
+        }
+        if mouse?.clickCount == 2 { activate(pane: id) } else { select(pane: id) }
+    }
+
+    private func select(pane id: UUID) {
         selection = .pane(id)
+        picked = [id]
         recipesOpen = false
+    }
+
+    /// The rows from one to the other, both included, whichever is on top; none if either isn't shown.
+    static func range(from: UUID, to: UUID, in rows: [UUID]) -> ArraySlice<UUID> {
+        guard let a = rows.firstIndex(of: from), let b = rows.firstIndex(of: to) else { return [] }
+        return rows[min(a, b)...max(a, b)]
+    }
+
+    /// The terminals' rows as listed now, top to bottom. A folded zone's aren't, nor is the
+    /// Captain's, so a range never closes it.
+    var shownPanes: [UUID] {
+        let snapshot = model.snapshot
+        let panes: [WexSnapshot.Pane] = if let zone = snapshot.zone(page) {
+            snapshot.panes(in: zone.id)
+        } else if mode == .status {
+            WexTheme.Status.allCases.flatMap(snapshot.panes(with:))
+        } else {
+            ordered(snapshot.zones.filter { $0.parent == nil }).flatMap { shownPanes(in: $0, of: snapshot) } + snapshot.panes(in: nil)
+        }
+        return panes.map(\.id).filter { !OrcaCaptain.shared.isCaptain($0) }
+    }
+
+    private func shownPanes(in zone: WexSnapshot.Zone, of snapshot: WexSnapshot) -> [WexSnapshot.Pane] {
+        guard !folded.contains(zone.id.uuidString) else { return [] }
+        return snapshot.panes(in: zone.id) + ordered(snapshot.subZones(of: zone.id)).flatMap { shownPanes(in: $0, of: snapshot) }
+    }
+
+    /// What a right-click on a terminal's row acts on: every picked row still listed if it's one of
+    /// them, else that terminal alone.
+    func targets(of id: UUID) -> [UUID] {
+        picked.count > 1 && picked.contains(id) ? shownPanes.filter(picked.contains) : [id]
+    }
+
+    /// Goes to a terminal: selects it, pans to its card, and flashes the whole card.
+    func activate(pane id: UUID) {
+        select(pane: id)
         guard let canvas, let card = model.snapshot.panes.first(where: { $0.id == id })?.card else { return }
         canvas.wexPan(toCard: card)
         canvas.wexFlash(card: card)
@@ -234,6 +290,7 @@ final class WexListModel: ObservableObject {
     /// A zone's header or row: selects it, pans to the zone and flashes its edge.
     func activate(zone id: UUID) {
         selection = .zone(id)
+        picked = []
         recipesOpen = false
         guard let frame = model.snapshot.zone(id)?.frame else { return }
         canvas?.wexPan(to: frame)
@@ -550,7 +607,7 @@ private struct WexStatusList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(WexTheme.Status.allCases, id: \.self) { status in
-                let panes = sorted(snapshot.reading.filter { $0.status == status }, status)
+                let panes = snapshot.panes(with: status)
                 if !panes.isEmpty {
                     Text("\(status.title) · \(panes.count)")
                         .font(.system(size: 11))
@@ -570,12 +627,18 @@ private struct WexStatusList: View {
             }
         }
     }
+}
 
-    private func sorted(_ panes: [WexSnapshot.Pane], _ status: WexTheme.Status) -> [WexSnapshot.Pane] {
+extension WexSnapshot {
+    static func byName(_ a: Zone, _ b: Zone) -> Bool { a.name.localizedCompare(b.name) == .orderedAscending }
+
+    /// Status mode's rows for a status: the longest wait first, the rest by zone then reading order.
+    func panes(with status: WexTheme.Status) -> [Pane] {
+        let panes = reading.filter { $0.status == status }
         if status == .waiting {
             return panes.sorted { ($0.waitingSince ?? .distantFuture) < ($1.waitingSince ?? .distantFuture) }
         }
-        let name = { (pane: WexSnapshot.Pane) in snapshot.zone(pane.zone)?.name }
+        let name = { (pane: Pane) in zone(pane.zone)?.name }
         let indexed = Array(panes.enumerated())
         return indexed.sorted { lhs, rhs in
             let (a, b) = (name(lhs.element), name(rhs.element))
@@ -584,8 +647,4 @@ private struct WexStatusList: View {
             return lhs.offset < rhs.offset
         }.map(\.element)
     }
-}
-
-extension WexSnapshot {
-    static func byName(_ a: Zone, _ b: Zone) -> Bool { a.name.localizedCompare(b.name) == .orderedAscending }
 }

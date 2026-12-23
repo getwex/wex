@@ -53,9 +53,29 @@ keeps its own data in `~/Library/Application Support/Wex/editions/orca/`.
   `editions/orca/captain/`. Chat stays in Claude’s conversation.
   Promises update when the Captain reports again, without background model calls.
 - The Captain's card matches the approved mockup: one header (compass, Captain, zone name, Show terminal) drawn over the card's own, whose clicks still move and select the card; replies with terminal names as tappable chips and the steps folded into "Show sources"; three suggestion pills with "More…"; a promise pinned on the right under your message, with Cancel; close and approval cards that stay under the reply that offered them.
-- The zone summary ends each lead's row with its last answer, so the Captain can report what a lead said. A message he sends keeps one receipt row, which updates in place (queued, delivered, started, done).
-- His routine ships in the app as the `wex-captain` skill (`skills/wex-captain/`); `wex +job Captain` tells the agent to print it with `wex +captain skill`. It adds no hook.
+- The zone summary ends each lead's row with its last answer, so the Captain can report what a lead said. A message he sends keeps one receipt row, which updates in place (queued, delivered, started). Wex then follows the lead's turn by itself: "needs you" while it asks, "replied", "failed" or "stopped" at its end. Only the Captain marks it done.
+- His routine ships in the app as the `wex-captain` skill (`skills/wex-captain/`); `wex +job Captain` tells the agent to print it with `wex +captain skill`. A Claude started as Captain from the new-terminal picker gets the same line from Wex's existing start hook, as it does after a clear or compact. It adds no hook of its own.
+- Before its first message, the card says how many terminals need your answer, "All quiet" when none do, or that Claude isn't running. When Claude hasn't reached its input box, such as at its trust question, the card says so and "Answer in the terminal" shows the shell.
+- "Start Claude" on the card starts it when it isn't running. If the shell is busy with something else, the button shows the terminal instead.
+- Only Claude can be Captain: the job is dimmed in the new-terminal picker while another agent or Shell is chosen.
+- A Captain also covers the zones inside his, except one with a Captain of its own.
+- After you approve, he can close a finished terminal that has fallen asleep.
+- A message to a sleeping terminal, or to a sleeping Captain, wakes it first.
+- A message to a slow Claude waits up to 15 seconds for it to show in the box before Wex gives up on sending it.
+- A swipe over the Captain you are using stays in his card: the canvas does not slide under his header, chips or message box. The Wex view does the same below its header.
+- Cards and receipts follow the terminal they were made for, even after it renames itself. An approval or close that didn't go through shows its reason without a green tick.
+- A click in the chat goes to what's under the pointer (a button, text), not to the terminal hidden behind it. "Save rule" never adds a rule twice, and a button that can't act says why on its card.
 - Picking Captain for a card outside a zone, or in a zone that has one, shows a toast saying why it didn't take.
+
+### Zone settings
+
+- **The gear.** Each zone's label has a gear; it opens that zone's page over the canvas. Esc, the red dot or a click outside closes it (not while a rule is half written), and another zone's gear switches to that zone. For a zone inside another, the path at the top ("Wex › App") goes to the outer one.
+- **Copy and paste.** ⌘C, ⌘V and ⌘X work in the page's boxes, and in any other text box in the main window. A rule's words can be selected and copied without editing it; the pencil, or the row beside the words, edits it.
+- **Zone Settings** has all the old pop-up had: name, color, folder, ticket prefix, brief, boundary, Zoom to Zone and Remove Zone, now with Undo for a few seconds.
+- **Preferences.** The agent and job lit first when you open a terminal in the zone, when its idle Claudes go to sleep, and mute, which still lets approval prompts through. A zone inside another follows the outer one until you choose. Start tickets automatically and Manager are here too.
+- **Rules** has a tab each for Captain, Installer, Monitor and Feature; any other job counts as Feature. Give a rule to one of them or to Everyone; a zone inside another also gets the outer zone's rules. The Captain's "Save rule" adds to the same list.
+- **Who reads them.** An agent (Claude, Codex or Gemini) is told its job's rules when it starts and after a clear or compact, when it takes a job with `wex +job`, and when its card moves into the zone. An agent already running hears about an edit at its next clear or compact.
+- Rules are plain text files, one per profile, in `editions/orca/captain/<zone id>/`; the Captain's stay in `memory.md`. The hook is Wex's own start hook; nothing new is installed.
 
 ### Tickets and managers
 
@@ -103,6 +123,7 @@ keeps its own data in `~/Library/Application Support/Wex/editions/orca/`.
   the last pull request merged into main.
   `wex +job Installer` also tells the agent to follow the
   installer skill, `.wex/team/skills/wex-installer/SKILL.md`.
+  An Installer started from the new-terminal picker is told the same.
   Nobody has to name the job: a terminal that finishes `macos/install.sh`
   becomes the Installer by itself. `wex +job Feature` undoes it.
 
@@ -148,30 +169,44 @@ keeps its own data in `~/Library/Application Support/Wex/editions/orca/`.
 - **Wex View (trial).** Right-click a card’s header and choose Wex View
   (Trial) to see its Claude conversation. Choose it again to return to
   the terminal. The card keeps its header and bottom bar.
-  Your request starts with ❯ in a raised box with an orange left edge.
+  It reads like the terminal: the same text size, a little more space
+  between lines, one blank line between sections,
+  and a frame around it with room on every side, with
+  every reply and request in one text column. Steps sit a level in,
+  their icons under the reply's words.
+  Times, hints and labels are one size smaller and quieter.
+  Panels are filled tones with no outlines: code, changes and output
+  share one look. Three text levels set the order: your words, Claude's
+  reply, then the steps. Only a question has a warm edge.
+  Your request starts with ❯ in a raised band.
   An orange dot pulses beside the elapsed time while Claude works.
   The clock says “waiting on you” in amber when Claude asks a question
   or needs permission. When the turn ends, the time runs from your
-  request to the last entry in Claude’s file. Replies start with ⏺.
+  request to the last entry in Claude’s file. Replies start with a small dot.
   Code has a Copy button.
   Steps appear as they start, from the first task on. A thin line joins
   their tool icons. Each step has a short description and the time
-  from the call to its result. The running step's icon becomes a small
-  orange dot circling a faint ring, and its words turn white. More than two finished steps fold into a row with
+  from the call to its result. The running step's icon becomes turning
+  dots, and its words turn white. More than two finished steps fold into a row with
   the count and last step. Click to unfold them. An edit’s “+3 −2”
-  opens the changed lines, even from the folded row.
+  opens the changed lines, even from the folded row; it and a failed
+  step's “Output” show a tile only under the pointer or while open.
   Picking an answer in a permission menu reads the terminal's plain
   text, so the menu's colors don't hide it.
   The rounded message box sits directly below the conversation. It
-  lights up on hover and has an orange ring when focused. Return or
-  the arrow sends through the real terminal. While Claude works, a
-  message waits its turn and you can edit or cancel it. With the box
+  lights up on hover and has an orange edge when focused. The arrow
+  turns white once there's something to send. Return or the arrow sends through the real terminal. While Claude works, a
+  message waits its turn and you can edit or cancel it. A command or
+  helper left running in the background doesn't hold it. With the box
   empty, the button becomes Stop. Click it or press Esc to interrupt.
   Shift-Tab in the box changes Claude’s mode. The card’s bottom bar
   shows the model and usage.
   Questions and permissions use the numbered choices on Claude’s
-  screen. Check the command and choose Yes for once, “Yes, and…” for
+  screen. To give your own answer, just type: in the question card, or
+  in the message box, where Return sends it as your answer. Check the command and choose Yes for once, “Yes, and…” for
   the scope shown, or No to send Esc. A failed turn offers Show output.
+  A plan shows in full: scroll the conversation to read a long one. The
+  last line stays above the box as your message grows.
   A new card suggests first asks. If Claude quits, open the terminal
   to start it again. Zoomed out, click once to focus the box. Scroll
   over the active card to read the conversation at any zoom. Over
@@ -189,6 +224,14 @@ keeps its own data in `~/Library/Application Support/Wex/editions/orca/`.
   helper, and closes it only when the feature is done, with
   `wex +close-terminal '<id>'`; the tab goes with it. The command only closes the caller's own helpers, and not while one
   is still working.
+- **Test copies go when their feature is done.** An agent checks its work in a
+  hidden test copy of Wex. `wex +feature done` closes the copies that terminal
+  opened, then a notice asks you to delete their folders: Delete or Keep. Tick
+  "Do this automatically from now on" and press Delete, and later features' copies
+  go without asking (Settings → Agents turns that off again). Until you answer,
+  and after Keep, they stay on the list in `pending-deletions.md`. So does one that
+  won't close, and all of them when a feature is parked or an earlier feature is
+  ended by name.
 - **Only royals get edge pills.** A helper that finishes and waits on you
   gets no pill at the window's edge of its own: its royal's pill shows
   instead, with "+2" for two waiting helpers, whether the royal itself
@@ -356,10 +399,13 @@ keeps its own data in `~/Library/Application Support/Wex/editions/orca/`.
   the window; Esc, × or a click outside closes it. Showing a page again
   marks it new and reloads it if it's open. Right-click a page to remove
   it from the list. The page can't reach the internet.
+  Pages can be up to 5 MB, not counting files beside them. An agent that lists
+  a bigger one is told to shrink it, and a page that can't open says why.
   A page made from a saved template has its own icon color:
   pink for a UI design, orange for an Explainer, teal for a VFX design.
   A UI design page has three buttons at its bottom right. **Mark**: drag a
-  box over a part and note what to keep or change. **Reshoot**: a
+  box over a part and note what to keep or change. The box follows
+  the design when the page moves or resizes it. **Reshoot**: a
   whole new round with your notes, each one checked.
   **Tweak**: small edits to the current round in place (needs at least
   one note). Both go to the page's own agent, a hidden Claude
@@ -371,11 +417,28 @@ keeps its own data in `~/Library/Application Support/Wex/editions/orca/`.
   stop it. The page reloads when it's done, with the new
   changes in the list under the design. If it fails, your notes come
   back.
+  The agent is locked into the page's folder, so a page someone sends you
+  can't turn it on your files: it can't change anything outside that
+  folder, read the rest of your home folder, or go online. It can still
+  read the page templates, Playwright's browsers and temporary folders
+  (`/private/tmp`), and write in Claude Code's own temporary folder
+  (`/private/tmp/claude-<your user id>`), which its shell needs; the
+  scratch folders other sessions keep there are closed to it. It's
+  refused `rm`, but a script it runs could delete files inside the page's
+  own folder. A page keeps at most 200 "looks good" copies, 64 MB in all. It needs Claude Code 2.1.314 or later,
+  and the page needs a folder of its own (not loose in Downloads).
+  On a Web design page, the circle on a state marks it "looks good to me":
+  from then on that state shows a copy of the design as it was (kept in
+  `<page>.good/`), whatever a later Reshoot or Tweak changes, until you
+  tap the circle again.
   Above them, **Approve** marks the design approved: a profile picture (one
-  default picture for now) shows on its left and the button turns into
-  **Build**. Build needs one approval, and asks the terminal that made the
-  page to build the draft on screen. The approval is kept in
-  `<page>.approvals.json` beside the page.
+  default picture for now, giving the thumbs up) shows on its left and the
+  button turns into **Build**. Click the picture to take the approval back.
+  Build needs one approval, and asks the terminal that made the page to
+  build the draft on screen. **Cancel build**, beside the "Build sent"
+  line, tells that terminal to stop; what it already changed stays, and it
+  asks you about it. The approval is kept in `<page>.approvals.json`
+  beside the page.
 - **Past sessions.** Right-click a zone to see its folder's earlier Claude
   conversations and resume one.
 - **Resolve conflicts.** When a merge or rebase stops on conflicts, the
@@ -437,6 +500,10 @@ Ported from the "wex side menu" prototype.
   covering it. Drag its edge to resize it (200–440pt; the width is
   remembered). ⌃⌘S or the button beside the traffic lights hides it, and
   the wex logo then shows in the title bar.
+- **Picking terminals.** A click on a terminal in the side menu selects it;
+  a double-click moves the canvas to it. ⇧-click selects every terminal
+  from the selected one to it. Right-click → Close closes them all, after
+  asking once. The Captain is never part of a range.
 - **The wex logo.** The word "wex" sits at the top of the menu. Tap it
   to switch to the block WEX; the choice is remembered.
 - **The title bar.** The traffic lights sit in the middle of a 40pt row,

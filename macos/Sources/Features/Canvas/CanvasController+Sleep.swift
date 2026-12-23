@@ -35,13 +35,17 @@ extension CanvasController {
 
     func sleepIdleCards() {
         PaneSleep.shared.keep(Set(LastSessionStore.openPanes()))
-        let minutes = MacStrainWatch.shared.strain.sleepMinutes(setting: SleepPreferences.shared.minutes)
-        guard minutes > 0 else { return }
-        fallAsleep(readyToSleep(idle: minutes))
+        let strain = MacStrainWatch.shared.strain
+        fallAsleep(readyToSleep { pane in
+            let zone = self.model.setting(\.sleepMinutes, in: self.membership.panes.zones[pane])
+            return strain.sleepMinutes(setting: zone ?? SleepPreferences.shared.minutes)
+        })
     }
 
-    /// The panes that would fall asleep now, idle `minutes` or more.
-    func readyToSleep(idle minutes: Int) -> [Ghostty.SurfaceView] {
+    func readyToSleep(idle minutes: Int) -> [Ghostty.SurfaceView] { readyToSleep { _ in minutes } }
+
+    /// The panes that would fall asleep now, idle `minutes` or more; 0 never does.
+    func readyToSleep(idle minutes: (UUID) -> Int) -> [Ghostty.SurfaceView] {
         let sleep = PaneSleep.shared
         let runtime = ClaudeRuntime.shared
         let signals = SleepSignals.shared
@@ -55,7 +59,8 @@ extension CanvasController {
         let pid = ProcessInfo.processInfo.processIdentifier
         return cards.flatMap { Array($0.surfaceTree) }.filter { view in
             let id = view.id
-            guard sleep.phase(id) == nil else { return false }
+            let minutes = minutes(id)
+            guard minutes > 0, sleep.phase(id) == nil else { return false }
             runtime.foundIdle(id)
             return SleepCandidate(
                 agent: LastSessionStore.shared.agent(in: id),

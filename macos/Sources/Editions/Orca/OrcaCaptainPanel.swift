@@ -38,7 +38,9 @@ struct OrcaCaptainMenuRow: View {
         let selected = list.isOn(key)
         let hovered = list.hovered == key
 
-        Button(action: activate) {
+        Button {
+            list.click(pane: pane.id)
+        } label: {
             EmptyView()
         }
         .buttonStyle(RowStyle(selected: selected, hovered: hovered, needsYou: needsYou))

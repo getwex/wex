@@ -66,7 +66,7 @@ enum OrcaAgentSyntax {
                 var end = index
                 while end < chars.count, chars[end].isLetter || chars[end].isNumber || chars[end] == "_" { end += 1 }
                 let word = String(chars[index..<end])
-                let kind: Kind? = if keywords.contains(word) { .keyword } else if end < chars.count, chars[end] == "(" { .call } else if word.first?.isUppercase == true { .type } else { nil }
+                let kind: Kind? = if keywords.contains(word) { .keyword } else if word.first?.isUppercase == true { .type } else if end < chars.count, chars[end] == "(" { .call } else { nil }
                 add(word, kind)
                 index = end
             } else {

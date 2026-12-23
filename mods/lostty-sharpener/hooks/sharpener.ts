@@ -186,7 +186,7 @@ A part they take back ("never mind", "actually no") can go; keep what they settl
 
 Never add a fact, file, number or detail they did not say.
 You may add, at the end, short asks that make the work checkable, when they fit what they asked:
-- proof when work is asked: "show me a recording", "show me before and after", "show me a screenshot", "show me the passing run"
+- proof when work is asked: "show me a recording", "show me before and after", "show me a screenshot", "show me the passing run". When what they ask for is itself something to look at (a mockup, a design, an artifact, a page, a diagram, a video), that is the proof: never add a screenshot, a recording or a before and after of it
 - one done check that can fail, when they asked for work with no way to tell it's done
 - limits as plain phrases: "repro first", "don't change any code yet", "let me review before you build"
 Never summarize. Apart from the tics, repeats and take-backs, everything they said is in the result.

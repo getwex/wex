@@ -272,8 +272,10 @@ struct CanvasZoneFile: Equatable, Encodable {
     var shown: [String: String] = [:]
     var board: String?
     var claim: String?
+    /// The owner's rules here, by profile (`ZoneRules`).
+    var rules: [String: String] = [:]
 
-    private enum CodingKeys: String, CodingKey { case start, zone, folder, members, features, shown, board, claim }
+    private enum CodingKeys: String, CodingKey { case start, zone, folder, members, features, shown, board, claim, rules }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -285,6 +287,7 @@ struct CanvasZoneFile: Equatable, Encodable {
         if !shown.isEmpty { try container.encode(shown, forKey: .shown) }
         try container.encodeIfPresent(board, forKey: .board)
         try container.encodeIfPresent(claim, forKey: .claim)
+        if !rules.isEmpty { try container.encode(rules, forKey: .rules) }
     }
 }
 

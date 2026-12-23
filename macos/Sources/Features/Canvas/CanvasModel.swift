@@ -316,6 +316,18 @@ struct CanvasZone: Equatable, Identifiable, Codable {
     var autoStart: Bool?
     /// The pane that is a project's manager (board spec §7).
     var manager: UUID?
+    /// What the new-terminal question has lit here: an agent's id or
+    /// `shell`, and a job or `noJob`. In a domain, nil is its project's.
+    var startsWith: String?
+    var startsJob: String?
+    /// Minutes until an idle agent sleeps, 0 for never; nil is the
+    /// project's, else the one in Settings.
+    var sleepMinutes: Int?
+    /// No notices from its terminals.
+    var muted: Bool?
+
+    static let shell = "shell"
+    static let noJob = ""
 
     var ticketPrefix: String {
         let set = (keyPrefix ?? "").filter { $0.isLetter || $0.isNumber }.uppercased()
@@ -352,6 +364,18 @@ extension CanvasModel {
 
     func zone(_ id: UUID) -> CanvasZone? {
         zones.first { $0.id == id }
+    }
+
+    /// Zone `id`'s own setting, else its project's.
+    func setting<Value>(_ key: KeyPath<CanvasZone, Value?>, in id: UUID?) -> Value? {
+        guard let zone = id.flatMap(zone) else { return nil }
+        return zone[keyPath: key] ?? zone.parent.flatMap(self.zone)?[keyPath: key]
+    }
+
+    /// Muted itself, or in a muted project.
+    func isMuted(_ id: UUID?) -> Bool {
+        guard let zone = id.flatMap(zone) else { return false }
+        return zone.muted == true || zone.parent.flatMap(self.zone)?.muted == true
     }
 
     /// The zone a card at `cardFrame` is in: the domain holding its
