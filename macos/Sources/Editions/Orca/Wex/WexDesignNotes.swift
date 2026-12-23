@@ -12,8 +12,11 @@ import WebKit
 final class WexDesignNotes: ObservableObject {
     struct Note: Codable, Identifiable, Equatable {
         var id = UUID()
-        /// The box, in the page's own pixels from its top left, so it stays on the part it marks.
+        /// The box, in the page's own pixels from its top left.
         var x, y, w, h: Double
+        /// The design's frame when the box was drawn: left, top and width, in the page's pixels. The box follows
+        /// the frame when the page moves or scales it. Nil: drawn before this, or outside a design.
+        var at: [Double]?
         var text: String
         /// Keep this part as it is; else change it.
         var keep: Bool
@@ -48,6 +51,8 @@ final class WexDesignNotes: ObservableObject {
         var id: String
         var label: String
         var current: Bool
+        /// The state on screen is marked "looks good" in this draft: the page keeps showing it as it was.
+        var good: Bool?
     }
 
     /// Drafts made on the page, kept as `<name>.drafts.json`: copies (`of` the draft they copy), new names, and
@@ -61,8 +66,20 @@ final class WexDesignNotes: ObservableObject {
         var copies: [Copy] = []
         var names: [String: String] = [:]
         var defaultDraft: String?
+        /// States marked "looks good to me", by draft: the id of the copy of the design each one keeps showing.
+        var good: [String: [String: String]]?
 
-        var isEmpty: Bool { copies.isEmpty && names.isEmpty && defaultDraft == nil }
+        var isEmpty: Bool { copies.isEmpty && names.isEmpty && defaultDraft == nil && (good ?? [:]).isEmpty }
+
+        /// ` The owner marked …: leave them alone.`, or nothing.
+        var goodLine: String {
+            let marked = (good ?? [:]).sorted { $0.key < $1.key }.compactMap { draft, states -> String? in
+                let ids = states.keys.filter(WexDesignNotes.isPlain).sorted()
+                return ids.isEmpty || !WexDesignNotes.isPlain(draft) ? nil : "\(ids.joined(separator: ", ")) in draft \(draft)"
+            }
+            return marked.isEmpty ? "" : " The owner marked these states as looking good: " + marked.joined(separator: "; ")
+                + ". The page keeps showing them as they were, so leave them alone."
+        }
 
         /// Read from the page: bounded, and only well-formed short entries.
         static func parse(_ data: Data) -> MadeDrafts? {
@@ -71,6 +88,8 @@ final class WexDesignNotes: ObservableObject {
             made.copies = Array(made.copies.filter { fine($0.id) && fine($0.label) && fine($0.of) }.prefix(50))
             made.names = made.names.filter { fine($0.key) && fine($0.value) }
             if let id = made.defaultDraft, !fine(id) { made.defaultDraft = nil }
+            made.good = made.good?.filter { fine($0.key) }.mapValues { $0.filter { fine($0.key) && GoodDoc.isID($0.value) } }
+                .filter { !$0.value.isEmpty }
             return made
         }
     }
@@ -78,6 +97,22 @@ final class WexDesignNotes: ObservableObject {
     /// One approval. Wex has no users yet, so it doesn't say whose.
     struct Approval: Codable, Equatable {
         var at: Date
+    }
+
+    /// A copy of a design as it was when a state in it was marked "looks good", kept as `<page>.good/<id>.html`.
+    struct GoodDoc: Decodable {
+        static let limit = 16 * 1024 * 1024
+        /// What a page's copies may take together, so a page can't fill the disk with them.
+        static let folderLimit = 64 * 1024 * 1024, countLimit = 200
+        var id: String
+        var html: String
+
+        static func isID(_ id: String) -> Bool { id.range(of: #"\A[a-f0-9]{17,32}\z"#, options: .regularExpression) != nil }
+
+        static func file(_ id: String, for page: URL) -> URL {
+            page.deletingLastPathComponent().appendingPathComponent(page.deletingPathExtension().lastPathComponent + ".good")
+                .appendingPathComponent(id + ".html")
+        }
     }
 
     struct Pick: Equatable {
@@ -304,6 +339,10 @@ final class WexDesignNotes: ObservableObject {
     var send: (_ text: String, _ changes: [WexPageAgent.Change], _ notes: URL?) -> Bool = { _, _, _ in false }
     /// Who approved the design, kept as `<name>.approvals.json` beside the page.
     @Published private(set) var approvals: [Approval] = []
+    /// The pointer is on the approval, which offers to take it back. Here, not in the bar: the bar's size follows it.
+    @Published var undoing = false
+    /// The draft of the Build just sent ("" on a page without drafts), while its line shows: it can be cancelled.
+    @Published private(set) var building: String?
     /// Approvals a design needs before it can be built.
     static let approvalsNeeded = 1
     /// Types a message into the terminal the page is listed under: that terminal's name, or nil.
@@ -350,7 +389,17 @@ final class WexDesignNotes: ObservableObject {
 
     func approve() {
         guard !approved else { return }
-        let next = [Approval(at: Date())], url = Self.approvalsFile(for: page)
+        setApprovals([Approval(at: Date())])
+    }
+
+    /// Takes the approval back: the button is Approve again.
+    func unapprove() {
+        undoing = false
+        setApprovals([])
+    }
+
+    private func setApprovals(_ next: [Approval]) {
+        let url = Self.approvalsFile(for: page)
         guard (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) == nil,
               let data = try? JSONEncoder().encode(next), (try? data.write(to: url, options: .atomic)) != nil else {
             return show("The approval couldn't be saved")
@@ -366,19 +415,37 @@ final class WexDesignNotes: ObservableObject {
             if draft == "" { return self.show("Show one draft to build it") }
             // The page says which: only a plain id is typed into a terminal.
             if let draft, !Self.isPlain(draft) { return self.show("This draft's id can't be sent") }
-            let name = self.sendToMaker(Self.buildMessage(page: self.page, draft: draft))
-            self.show(name.map { "Build sent to \($0)" } ?? "The terminal that made this page is closed")
+            let name = self.sendToMaker(Self.buildMessage(page: self.page, draft: draft, good: self.made.good?[draft ?? ""] ?? [:]))
+            self.show(name.map { "Build sent to \($0)" } ?? "No agent is running in the terminal that made this page", sticky: name != nil)
+            self.building = name == nil ? nil : draft ?? ""
         }
     }
 
-    static func isPlain(_ id: String) -> Bool {
-        id.range(of: #"\A[\p{L}\p{N}._-]{1,80}\z"#, options: .regularExpression) != nil
+    /// Tells the terminal that got the Build to stop. It may have started: what it changed stays, for the owner to judge.
+    func cancelBuild() {
+        guard let draft = building else { return }
+        let name = sendToMaker(Self.cancelMessage(page: page, draft: draft.isEmpty ? nil : draft))
+        show(name.map { "Told \($0) to stop" } ?? "No agent is running in the terminal that made this page")
     }
 
-    static func buildMessage(page: URL, draft: String?) -> String {
-        "Build the UI design \(page.path): the owner approved it. Build "
+    static func cancelMessage(page: URL, draft: String?) -> String {
+        "Cancel the build of the UI design \(Ghostty.Shell.quote(page.path))" + (draft.map { ", draft \($0)" } ?? "")
+            + ": the owner took it back. Stop working on it and start nothing new for it. Don't undo or delete what's "
+            + "already changed: say what that is, and ask the owner whether to keep it."
+    }
+
+    nonisolated static func isPlain(_ id: String) -> Bool {
+        id.range(of: #"\A[A-Za-z0-9._-]{1,80}\z"#, options: .regularExpression) != nil
+    }
+
+    static func buildMessage(page: URL, draft: String?, good: [String: String] = [:]) -> String {
+        // A state marked "looks good" is built from its own copy: the round may have moved on since.
+        let states = good.filter { isPlain($0.key) }.sorted { $0.key < $1.key }
+            .map { "\($0.key) from \(Ghostty.Shell.quote(GoodDoc.file($0.value, for: page).path))" }
+        let kept = states.isEmpty ? "" : " Build these states from the copies the owner approved instead: " + states.joined(separator: ", ") + "."
+        return "Build the UI design \(Ghostty.Shell.quote(page.path)): the owner approved it. Build "
             + (draft.map { "the draft with id \($0), its newest round," } ?? "it")
-            + " for real, and match the design."
+            + " for real, and match the design." + kept
     }
 
     static func file(for page: URL) -> URL {
@@ -539,15 +606,18 @@ final class WexDesignNotes: ObservableObject {
     func attach(_ web: WKWebView) {
         detach()
         self.web = web
-        let handler = WexDraftsHandler { [weak self] data in self?.saveDrafts(data) }
+        let handler = WexDraftsHandler(limit: 64 * 1024) { [weak self] data in self?.saveDrafts(data) }
         web.configuration.userContentController.add(handler, name: WexDraftsHandler.name)
         draftsHandler = handler
+        let good = WexDraftsHandler(limit: GoodDoc.limit) { [weak self] data in self?.saveGood(data) }
+        web.configuration.userContentController.add(good, name: WexDraftsHandler.goodName)
         injectDrafts()
     }
 
     func detach() {
         guard let web, draftsHandler != nil else { return }
         web.configuration.userContentController.removeScriptMessageHandler(forName: WexDraftsHandler.name)
+        web.configuration.userContentController.removeScriptMessageHandler(forName: WexDraftsHandler.goodName)
         web.configuration.userContentController.removeAllUserScripts()
         draftsHandler = nil
     }
@@ -565,10 +635,35 @@ final class WexDesignNotes: ObservableObject {
         scripts.removeAllUserScripts()
         let made = self.made
         guard !made.isEmpty, let data = try? JSONEncoder().encode(made), let json = String(data: data, encoding: .utf8) else { return }
-        scripts.addUserScript(WKUserScript(source: "window.__wexDraftsSaved=\(json);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        // The copies too: one marked while the page's agent worked came after its last build.
+        var docs: [String: String] = [:], left = GoodDoc.limit
+        for id in Set((made.good ?? [:]).values.flatMap(\.values)) {
+            guard let doc = BoundedFile.read(GoodDoc.file(id, for: page), limit: left) else { continue }
+            left -= doc.count
+            docs[id] = String(data: doc, encoding: .utf8)
+        }
+        let kept = (try? JSONEncoder().encode(docs)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        scripts.addUserScript(WKUserScript(source: "window.__wexDraftsSaved=\(json);window.__wexGoodDocs=\(kept);",
+                                           injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
-    fileprivate func saveDrafts(_ data: Data) {
+    /// Kept before the mark that names it: the page sends the copy first.
+    func saveGood(_ data: Data) {
+        guard let doc = try? JSONDecoder().decode(GoodDoc.self, from: data), GoodDoc.isID(doc.id) else { return }
+        let url = GoodDoc.file(doc.id, for: page), folder = url.deletingLastPathComponent()
+        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for path in [folder.path, url.path] where (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil { return }
+        let html = Data(doc.html.utf8)
+        let kept = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        let size = kept.reduce(html.count) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+        guard kept.count < GoodDoc.countLimit, size <= GoodDoc.folderLimit else {
+            return show("This page keeps too many copies: unmark a state first", sticky: true)
+        }
+        try? html.write(to: url, options: .atomic)
+    }
+
+    func saveDrafts(_ data: Data) {
         guard let made = MadeDrafts.parse(data), let out = try? JSONEncoder().encode(made) else { return }
         let url = Self.draftsFile(for: page)
         guard (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) == nil else { return }
@@ -666,7 +761,7 @@ final class WexDesignNotes: ObservableObject {
     private func reloadHere() {
         guard let evaluate else { return reload() }
         evaluate("""
-            JSON.stringify({x:scrollX,y:scrollY,draft:window.__wexCurrentDraft?window.__wexCurrentDraft():null,
+            window.__wexView?JSON.stringify(window.__wexView()):JSON.stringify({x:scrollX,y:scrollY,draft:window.__wexCurrentDraft?window.__wexCurrentDraft():null,
             compare:!!document.querySelector('#btnCompare[aria-pressed="true"]'),
             on:["state","size","theme"].map(function(k){var b=document.querySelector('.topbar [data-'+k+'][aria-pressed="true"]');
             return b?[k,b.getAttribute('data-'+k)]:null}).filter(Boolean)})
@@ -680,7 +775,7 @@ final class WexDesignNotes: ObservableObject {
         guard let showing else { return }
         self.showing = nil
         evaluate?("""
-            (function(was){var press=function(k,v){var b=[].find.call(document.querySelectorAll('[data-'+k+']'),
+            (function(was){if(window.__wexShow)return window.__wexShow(was);var press=function(k,v){var b=[].find.call(document.querySelectorAll('[data-'+k+']'),
             function(e){return e.getAttribute('data-'+k)===v&&e.closest('.topbar,.draft-strip')});if(b&&b.getAttribute('aria-pressed')!=='true')b.click()};
             if(was.draft)press('alt',was.draft);was.on.forEach(function(p){press(p[0],p[1])});
             var c=document.querySelector('#btnCompare[aria-pressed="false"]');if(was.compare&&c)c.click();scrollTo(was.x,was.y)})(\(showing));0
@@ -884,6 +979,7 @@ final class WexDesignNotes: ObservableObject {
 
     func dismissSaid() {
         said = nil
+        building = nil
         saidSticky = false
     }
 
@@ -976,7 +1072,7 @@ final class WexDesignNotes: ObservableObject {
     func tweak() {
         let sent = notes.filter(\.valid)
         guard !sent.isEmpty else { return }
-        hand(sent, tag: "tweaked", step: "tweak") { _ in Self.tweakMessage(page: self.page, notes: sent) }
+        hand(sent, tag: "tweaked", step: "tweak") { _ in Self.tweakMessage(page: self.page, notes: sent) + self.made.goodLine }
     }
 
     /// Hands `sent` to the page's agent; it waits its turn behind what's already asked.
@@ -992,7 +1088,8 @@ final class WexDesignNotes: ObservableObject {
         let hash = Self.fileHash(page)
         guard send(text, changes, kept) else {
             if let kept { try? FileManager.default.moveItem(at: kept, to: Self.file(for: page)) }
-            return show("The page's agent couldn't start")
+            return show(WexPageAgent.canLock(page) ? "The page's agent couldn't start"
+                        : "Move this page into a folder of its own first: its agent can only touch that folder", sticky: true)
         }
         let sendIn = SendIn(file: kept?.path, count: sent.count, pageHash: hash)
         let sendOut = SendOut(terminal: "page agent", message: text)
@@ -1035,6 +1132,7 @@ final class WexDesignNotes: ObservableObject {
     private func show(_ text: String, sticky: Bool = false) {
         said = text
         saidSticky = sticky
+        building = nil
         guard !sticky else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             MainActor.assumeIsolated { if self?.said == text && self?.saidSticky == false { self?.said = nil } }
@@ -1045,14 +1143,14 @@ final class WexDesignNotes: ObservableObject {
     static func message(page: URL, notes: [Note], file: URL?, showing: String? = nil) -> String {
         let readme = readme(for: page)
         let head = "Reshoot the UI design \(page.path) (its template: \(readme), \"Reshoot\")."
+        let made = made(for: page)
         guard !notes.isEmpty, let file else {
-            return head + " No notes: the same brief, a completely fresh take"
+            return head + made.goodLine + " No notes: the same brief, a completely fresh take"
                 + (showing.map { " of the draft with id \($0)." } ?? ".")
         }
         let trace = traceFile(for: page).path
-        let made = made(for: page)
         var madeLine = ""
-        if !made.isEmpty {
+        if !made.copies.isEmpty || !made.names.isEmpty {
             let copies = made.copies.map { "\"\($0.label)\" (id \($0.id)) is a new alternative, a copy of id \($0.of) with its rounds" }
             let names = made.names.sorted { $0.key < $1.key }.map { "id \($0.key) is now called \"\($0.value)\"" }
             madeLine = " Drafts the owner made on the page (add them to spec.json): " + (copies + names).joined(separator: "; ") + "."
@@ -1076,7 +1174,7 @@ final class WexDesignNotes: ObservableObject {
             + "{\"step\":\"understand\",\"who\":\"agent\",\"note\":\"<id>\",\"out\":\"which element in your HTML you took the mark to be, and what you will do\"}."
             + " Once you write the new round, append one more line per mark: "
             + "{\"step\":\"redraw\",\"who\":\"agent\",\"note\":\"<id>\",\"out\":\"the new file\"}."
-        return head + madeLine + " The owner's notes (also in \(file.path); trace in \(trace)): " + marks.joined(separator: "; ")
+        return head + madeLine + made.goodLine + " The owner's notes (also in \(file.path); trace in \(trace)): " + marks.joined(separator: "; ")
             + ". Keep what's marked keep, update what's marked update, each in the draft it goes into (a new round there),"
             + " and leave the rest as it is." + receipt
     }
@@ -1090,8 +1188,13 @@ final class WexDesignNotes: ObservableObject {
             (window.__wexMarksStop||[]).forEach(function(f){f()});window.__wexMarksStop=[];if(!n.length)return;
             var c=document.createElement('div');c.id='__wexMarks';
             c.style.cssText='position:absolute;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none';
+            var spot=function(m){var s=[].slice.call(document.querySelectorAll('.slot[data-alt]'));
+            var e=s.filter(function(x){return x.getAttribute('data-alt')===m.draft})[0]||s[0],f=m.at&&m.at[2]>0&&e&&e.querySelector('iframe');
+            if(!f)return m;var r=f.getBoundingClientRect();if(!r.width)return m;var k=r.width/m.at[2];
+            return {x:r.left+scrollX+(m.x-m.at[0])*k,y:r.top+scrollY+(m.y-m.at[1])*k,w:m.w*k,h:m.h*k}};
+            var put=function(b,p){b.style.left=p.x+'px';b.style.top=p.y+'px';b.style.width=p.w+'px';b.style.height=p.h+'px'};
             n.forEach(function(m,i){var col=m.keep?'#3FB27F':'#E0A93B';var b=document.createElement('div');
-            b.style.cssText='position:absolute;box-sizing:border-box;border-radius:6px;left:'+m.x+'px;top:'+m.y+'px;width:'+m.w+'px;height:'+m.h+'px;border:2px solid '+col+';background:'+col+'1f';
+            b.style.cssText='position:absolute;box-sizing:border-box;border-radius:6px;border:2px solid '+col+';background:'+col+'1f';put(b,spot(m));
             var t=document.createElement('div');t.textContent=i+1;
             t.style.cssText='position:absolute;left:-10px;top:-10px;width:20px;height:20px;border-radius:10px;display:grid;place-items:center;font:600 11px -apple-system,sans-serif;color:#111;background:'+col;
             b.appendChild(t);if(m.from){var f=document.createElement('div');f.textContent='from '+m.from;
@@ -1102,12 +1205,12 @@ final class WexDesignNotes: ObservableObject {
             return s.filter(function(x){return now.indexOf(x)>=0}).length>=s.length*part};
             var same=function(a,b){return share(a,b,0.5)};
             var check=function(){var cur=window.__wexCurrentDraft?window.__wexCurrentDraft():undefined;
-            [].forEach.call(c.children,function(b,i){var m=n[i];
+            [].forEach.call(c.children,function(b,i){var m=n[i],p=spot(m);put(b,p);
             if(m.draft!=null&&cur!==undefined&&cur!==m.draft&&!(cur===null&&[].some.call(document.querySelectorAll('.slot[data-alt]'),
             function(s){return s.getAttribute('data-alt')===m.draft}))){b.style.display='none';return}
             if(m.from!=null){b.style.display='';return}if(m.seen==null)return;
-            var x=m.x-scrollX,y=m.y-scrollY,here=m.place==null||window.__wexSamePlace(m.place,window.__wexWhere(x,y,m.w,m.h));
-            b.style.display=here&&same(m.seen,window.__wexUnder(x,y,m.w,m.h))?'':'none'})};
+            var x=p.x-scrollX,y=p.y-scrollY,here=m.place==null||window.__wexSamePlace(m.place,window.__wexWhere(x,y,p.w,p.h));
+            b.style.display=here&&same(m.seen,window.__wexUnder(x,y,p.w,p.h))?'':'none'})};
             var q=false,docs=[];var soon=function(){if(q)return;q=true;setTimeout(function(){q=false;check()},30)};
             var watch=function(d){if(docs.indexOf(d)>=0)return;docs.push(d);
             var o=new MutationObserver(function(rs){if(rs.some(function(r){return !c.contains(r.target)}))soon()});
@@ -1116,6 +1219,12 @@ final class WexDesignNotes: ObservableObject {
             window.__wexMarksStop.push(function(){o.disconnect();evs.forEach(function(e){d.removeEventListener(e,soon,true)})})};
             var frames=function(d){[].forEach.call(d.querySelectorAll('iframe'),function(f){try{var x=f.contentDocument;
             if(x&&x.documentElement){watch(x);frames(x)}}catch(e){}})};
+            // While the page moves the design (the draft row folding), the boxes move with it.
+            var until=0,follow=function(){if(!c.isConnected)return;[].forEach.call(c.children,function(b,i){put(b,spot(n[i]))});
+            if(performance.now()<until)requestAnimationFrame(follow)};
+            var moved=function(){var idle=performance.now()>=until;until=performance.now()+400;if(idle)requestAnimationFrame(follow)};
+            document.addEventListener('transitionrun',moved,true);addEventListener('resize',moved);
+            window.__wexMarksStop.push(function(){document.removeEventListener('transitionrun',moved,true);removeEventListener('resize',moved)});
             var tick=function(){frames(document);check()};
             watch(document);tick();window.__wexMarksTick=setInterval(tick,400)})(\(json));
             """
@@ -1126,12 +1235,17 @@ final class WexDesignNotes: ObservableObject {
 @MainActor
 private final class WexDraftsHandler: NSObject, WKScriptMessageHandler {
     static let name = "wexDrafts"
+    static let goodName = "wexGood"
+    private let limit: Int
     private let save: (Data) -> Void
 
-    init(save: @escaping (Data) -> Void) { self.save = save }
+    init(limit: Int, save: @escaping (Data) -> Void) {
+        self.limit = limit
+        self.save = save
+    }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, let text = message.body as? String, text.utf8.count <= 64 * 1024 else { return }
+        guard message.frameInfo.isMainFrame, let text = message.body as? String, text.utf8.count <= limit else { return }
         save(Data(text.utf8))
     }
 }
@@ -1151,6 +1265,8 @@ final class WexMarkLayer: NSView {
         var scrollY: Double
         var innerWidth: Double
         var info: Info?
+        /// The frame of the design under the box: see `Note.at`.
+        var at: [Double]?
         /// The draft of the pane under the box.
         var slot: String?
         var place: String
@@ -1427,6 +1543,8 @@ final class WexMarkLayer: NSView {
             info:window.__wexPickInfo.apply(null,a),place:window.__wexWhere.apply(null,a),
             slot:(function(e){e=e&&e.closest('.slot[data-alt]');return e?e.getAttribute('data-alt'):null})
             (document.elementFromPoint(a[0]+a[2]/2,a[1]+a[3]/2)),
+            at:(function(e){if(!e||e.tagName!=='IFRAME'||!e.closest('.slot[data-alt]'))return null;var r=e.getBoundingClientRect();
+            return [r.left+scrollX,r.top+scrollY,r.width]})(document.elementFromPoint(a[0]+a[2]/2,a[1]+a[3]/2)),
             drafts:window.__wexDraftList?window.__wexDraftList():[]})})()
             """
         web.evaluateJavaScript(js) { [weak self] value, _ in
@@ -1459,7 +1577,7 @@ final class WexMarkLayer: NSView {
                 let here = drafts.first(where: \.current) ?? drafts.first { $0.id == read.slot }
                 self.notes?.drafts = drafts
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                let draft = WexDesignNotes.Note(x: pageBox.x, y: pageBox.y, w: pageBox.w, h: pageBox.h,
+                let draft = WexDesignNotes.Note(x: pageBox.x, y: pageBox.y, w: pageBox.w, h: pageBox.h, at: read.at,
                                                 text: "", keep: false, seen: seen, place: place,
                                                 path: path.isEmpty ? nil : path,
                                                 snippet: snippet.isEmpty ? nil : snippet,
@@ -1527,7 +1645,8 @@ struct WexDesignBar: View {
             HStack(alignment: .bottom, spacing: 8) {
                 if notes.peeking, notes.working { queue.transition(.opacity) }
                 if notes.approved {
-                    WexDefaultAvatar().help("Approved").transition(.scale(scale: 0.6).combined(with: .opacity))
+                    WexApproval(undoing: $notes.undoing) { notes.unapprove() }
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
                 WexApproveButton(approved: notes.approved) { notes.approved ? notes.build() : notes.approve() }
                     .disabled(notes.approved && !notes.canBuild)
@@ -1550,6 +1669,11 @@ struct WexDesignBar: View {
                         .backport.pointerStyle(.link)
                         .help("Click to dismiss")
                         .transition(.opacity)
+                        if notes.building != nil {
+                            WexDesignButton(symbol: "stop.fill", title: "Cancel build",
+                                            help: "Tell the terminal to stop building this") { notes.cancelBuild() }
+                                .transition(.opacity)
+                        }
                     }
                     if !notes.notes.isEmpty {
                         WexDesignButton(symbol: "list.bullet", title: "\(notes.notes.count)", help: "The notes on this design") {
@@ -1589,6 +1713,7 @@ struct WexDesignBar: View {
         }
         .onChange(of: notes.working) { if !$0 { notes.peeking = false } }
         .animation(.easeOut(duration: 0.16), value: notes.peeking)
+        .animation(.easeOut(duration: 0.14), value: notes.undoing)
         .animation(.easeOut(duration: 0.16), value: notes.draft)
         .animation(.easeOut(duration: 0.16), value: notes.said)
         .animation(.easeOut(duration: 0.18), value: notes.approved)
@@ -1670,10 +1795,15 @@ struct WexDesignBar: View {
                 WexDesignChoice(title: "Update", color: Color(losttyHex: 0xE0A93B), on: !keep) { keep = false }
             }
             if !notes.drafts.isEmpty { applyTo }
+            if isSettled {
+                Text("You marked this state as looking good, so an update won't show. Pick another draft, or untick it first.")
+                    .font(.system(size: 11)).foregroundStyle(Color(losttyHex: 0x3FB27F)).fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 6) {
                 Spacer()
                 WexDesignButton(symbol: "xmark", title: "", help: "Drop this box") { close() }
                 WexDesignButton(symbol: "checkmark", title: "Save", on: true, help: "Save the note (Return)") { save() }
+                    .disabled(isSettled)
             }
         }
         .padding(12)
@@ -1725,8 +1855,14 @@ struct WexDesignBar: View {
         .frame(width: 300)
     }
 
+    /// The draft it goes into shows this state as the owner approved it: a change wouldn't show there.
+    private var isSettled: Bool {
+        let target = into ?? notes.draft?.draft
+        return !keep && notes.drafts.first { $0.id == target }?.good == true
+    }
+
     private func save() {
-        guard var note = notes.draft else { return }
+        guard var note = notes.draft, !isSettled else { return }
         // Keep or Change alone is a note too.
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         note.keep = keep
@@ -1812,50 +1948,116 @@ private struct WexProgressIcon: View {
     }
 }
 
-/// Everyone's picture until Wex has users.
-private struct WexDefaultAvatar: View {
+/// Everyone's picture until Wex has users, giving the thumbs up. Hovered, the thumb turns into an x: a click takes
+/// the approval back.
+private struct WexApproval: View {
+    @Binding var undoing: Bool
+    let undo: () -> Void
+    @State private var thumb = false
+    @Environment(\.accessibilityReduceMotion) private var still
+
     var body: some View {
+        Button {
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+            undo()
+        } label: {
+            HStack(spacing: 8) {
+                if undoing {
+                    Text("Undo approval").font(.system(size: 12, weight: .medium)).foregroundStyle(WexTheme.textPrimary)
+                        .fixedSize()
+                        .padding(.horizontal, 11).frame(height: 26)
+                        .background(Capsule().fill(Color(losttyHex: 0x17151B).opacity(0.96)))
+                        .overlay(Capsule().strokeBorder(WexTheme.hairline, lineWidth: 1))
+                        .transition(.opacity)
+                }
+                picture
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(WexDesignPress())
+        .onHover { inside in
+            if inside { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+            undoing = inside
+        }
+        .backport.pointerStyle(.link)
+        .help("Approved. Click to take it back")
+        .accessibilityLabel("Approved. Undo approval")
+        .animation(.easeOut(duration: 0.14), value: undoing)
+        .onAppear {
+            withAnimation(still ? nil : .spring(response: 0.38, dampingFraction: 0.5).delay(0.12)) { thumb = true }
+        }
+    }
+
+    private var picture: some View {
         Image(systemName: "person.crop.circle.fill")
             .resizable()
             .symbolRenderingMode(.palette)
             .foregroundStyle(Color(losttyHex: 0xEFEAF3), Color(losttyHex: 0x5B5566))
-            .frame(width: 30, height: 30)
+            .frame(width: 34, height: 34)
             .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
-            .accessibilityLabel("Approved")
+            .overlay(alignment: .bottomLeading) {
+                Image(systemName: undoing ? "xmark" : "hand.thumbsup.fill")
+                    .font(.system(size: undoing ? 8 : 9, weight: .bold))
+                    .foregroundStyle(undoing ? Color.white : Color.black)
+                    .frame(width: 18, height: 18)
+                    .background(Circle().fill(Color(losttyHex: undoing ? 0x6B6476 : 0x3FB27F)))
+                    .overlay(Circle().strokeBorder(Color(losttyHex: 0x17151B), lineWidth: 1.5))
+                    .rotationEffect(.degrees(thumb ? 0 : 50), anchor: .bottomLeading)
+                    .scaleEffect(thumb ? 1 : 0.2)
+                    .offset(x: -6, y: 4)
+            }
+            .padding(.leading, 6)
     }
 }
 
-/// Approve, then Build once the design is approved.
+/// Approve, then Build once the design is approved. Under the pointer it lifts and glows, and its icon moves.
 private struct WexApproveButton: View {
     let approved: Bool
     let action: () -> Void
     @State private var inside = false
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    private static let green = Color(losttyHex: 0x3FB27F)
 
     var body: some View {
+        let lit = inside && enabled
         Button {
             NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
             action()
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: approved ? "hammer.fill" : "checkmark").font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(approved ? Color.black : lit ? Self.green : WexTheme.textPrimary)
+                    .rotationEffect(.degrees(lit && approved && !still ? -20 : 0), anchor: .bottomLeading)
+                    .scaleEffect(lit && !approved && !still ? 1.2 : 1)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.42), value: lit)
                 Text(approved ? "Build" : "Approve").font(.system(size: 12.5, weight: .semibold))
             }
             .foregroundStyle(approved ? Color.black : WexTheme.textPrimary)
             .padding(.horizontal, 15)
             .frame(height: 34)
-            .background(Capsule().fill(approved ? Color(losttyHex: 0x3FB27F) : Color(losttyHex: 0x17151B).opacity(0.96)))
-            .overlay(Capsule().fill(Color.white.opacity(inside && enabled ? (approved ? 0.16 : 0.09) : 0)))
-            .overlay(Capsule().strokeBorder(approved ? .clear : WexTheme.hairline, lineWidth: 1))
-            .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+            .background {
+                Capsule().fill(approved ? Self.green : Color(losttyHex: 0x17151B).opacity(0.96))
+                Capsule().fill(LinearGradient(colors: approved ? [.white.opacity(0.34), .white.opacity(0.06)]
+                    : [Self.green.opacity(0.24), Self.green.opacity(0.10)], startPoint: .top, endPoint: .bottom))
+                    .opacity(lit ? 1 : 0)
+            }
+            .overlay(Capsule().strokeBorder(approved ? Color.white.opacity(lit ? 0.35 : 0)
+                : lit ? Self.green.opacity(0.75) : WexTheme.hairline, lineWidth: 1))
+            .shadow(color: lit ? Self.green.opacity(approved ? 0.5 : 0.3) : .black.opacity(0.45), radius: lit ? 10 : 14, y: lit ? 3 : 6)
             .contentShape(Capsule())
             .opacity(enabled ? 1 : 0.4)
         }
         .buttonStyle(WexDesignPress())
-        .onHover { inside = $0 }
+        .offset(y: lit && !still ? -1.5 : 0)
+        .onHover {
+            inside = $0
+            if $0, enabled { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+        }
         .backport.pointerStyle(enabled ? .link : nil)
         .help(approved ? "Ask the terminal that made this design to build the draft showing" : "Approve this design, so it can be built")
-        .animation(.easeOut(duration: 0.12), value: inside)
+        .animation(.easeOut(duration: 0.16), value: inside)
     }
 }
 

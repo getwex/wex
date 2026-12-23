@@ -88,7 +88,7 @@ final class TerminalNotices: ObservableObject {
 
     /// The pane's notice replaces any it had, while it still awaits.
     func post(_ notice: TerminalNotice) {
-        guard awaiting.contains(notice.pane), !hidden() else { return }
+        guard awaiting.contains(notice.pane), !hidden(), CanvasController.shared?.isMuted(pane: notice.pane) != true else { return }
         for old in items where old.pane == notice.pane { forget(old.id) }
         items.removeAll { $0.pane == notice.pane }
         items.insert(notice, at: 0)

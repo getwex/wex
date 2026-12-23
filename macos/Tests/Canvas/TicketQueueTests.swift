@@ -182,6 +182,7 @@ struct TicketQueueTests {
         #expect(TicketReport(json: #"["review","tb-7"," Added the button "]"#) == .review(key: "TB-7", note: "Added the button"))
         #expect(TicketReport(json: #"["blocked","TB-7","Needs a key"]"#) == .blocked(key: "TB-7", reason: "Needs a key"))
         #expect(TicketReport(json: #"["review","TB-7"]"#) == nil)
+        #expect(TicketReport(json: #"["cleanup","one\ntwo",""]"#) == .cleanup(copies: ["one", "two"], feature: ""))
         #expect(TicketReport(json: #"["review"," ","Done"]"#) == nil)
         #expect(TicketReport(json: #"["done","TB-7","Done"]"#) == nil)
         #expect(TicketReport(json: "review TB-7 Done") == nil)

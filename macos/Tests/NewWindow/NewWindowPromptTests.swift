@@ -475,6 +475,21 @@ struct NewWindowPromptTests {
         }
     }
 
+    @Test func onlyClaudeTakesCaptain() throws {
+        try withProjects(["lostty"]) { dir in
+            let prompt = NewWindowPrompt(repo: nil, projectsIn: dir, window: makeWindow()) { _, _ in }
+            let captain = try #require(NewWindowPrompt.jobs.firstIndex(of: "Captain"))
+            prompt.pickJob(captain)
+            #expect(prompt.jobChoice == captain)
+            prompt.click(.codex)
+            #expect(prompt.jobChoice == 0)
+            prompt.pickJob(captain)
+            #expect(prompt.jobChoice == 0)
+            prompt.chooseSelected()
+            #expect(prompt.job == "Feature")
+        }
+    }
+
     @Test func withNothingTypedANumberPicksThatAgentAndReturnStartsIt() throws {
         try withProjects(["lostty"]) { dir in
             let window = makeWindow()

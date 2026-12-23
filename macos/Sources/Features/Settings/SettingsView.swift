@@ -476,6 +476,7 @@ private struct AgentsPane: View {
     let isCore: Bool
     @AppStorage(MonitorDetail.key, store: .ghostty) private var detail = MonitorDetail.comprehensive.rawValue
     @State private var templates = PageTemplates.on
+    @State private var deletesCopies = TestCopyCleanup.unasked
 
     var body: some View {
         if observesTurns {
@@ -513,6 +514,14 @@ private struct AgentsPane: View {
                     SettingsSwitch(label: "Agents use my page templates", isOn: $templates)
                 }
                 .onChange(of: templates) { _, on in PageTemplates.on = on }
+                SettingsDivider()
+                SettingsRow(title: "Delete test copies without asking",
+                            caption: deletesCopies
+                                ? "When a feature is done, the test copies of Wex its agent opened are deleted."
+                                : "When a feature is done, Wex asks before deleting its test copies.") {
+                    SettingsSwitch(label: "Delete test copies without asking", isOn: $deletesCopies)
+                }
+                .onChange(of: deletesCopies) { _, on in TestCopyCleanup.unasked = on }
             }
         }
     }

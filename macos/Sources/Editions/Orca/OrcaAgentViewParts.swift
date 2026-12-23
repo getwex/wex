@@ -7,51 +7,79 @@ enum OrcaAgentMode: Equatable {
     case normal, acceptEdits, plan, auto, bypass
 }
 
-/// The approved mockup's tokens (Gemini r5): colors, one mono face at one size, and the corner scale.
+/// The approved mockup's tokens (round 8): colors, one mono face at one size, and the corner scale. Depth
+/// comes from tones, not outlines.
 enum OrcaAgentLook {
     static let header = Color(losttyHex: 0x141218)
     static let surface = Color(losttyHex: 0x17151B)
     static let raised = Color(losttyHex: 0x1D1A23)
+    /// The frame's inside, a panel on it (code, changes, a question, the box), and your request.
+    static let shell = Color(losttyHex: 0x110F14)
+    static let panel = Color(losttyHex: 0x1B1821)
+    static let band = Color(losttyHex: 0x24202B)
+    /// Hairlines on those tones: quiet ones, and stronger ones.
+    static let line1 = Color(losttyHex: 0xF4F1F6).opacity(0.07)
+    static let line2 = Color(losttyHex: 0xF4F1F6).opacity(0.12)
     static let hover = Color(losttyHex: 0x24202C)
     static let press = Color(losttyHex: 0x2A2533)
-    static let well = Color(losttyHex: 0x100E14)
     static let rule = Color(losttyHex: 0x2C2833)
     static let ruleStrong = Color(losttyHex: 0x3E3949)
     static let text = Color(losttyHex: 0xF4F1F6)
-    static let body = Color(losttyHex: 0xEAE5EF)
-    static let muted = Color(losttyHex: 0xA39CAA)
-    static let step = muted
-    static let faint = Color(losttyHex: 0x6F6978)
+    static let body = Color(losttyHex: 0xD9D3DF)
+    static let muted = Color(losttyHex: 0xA79FB0)
+    static let faint = Color(losttyHex: 0x8A8295)
     static let icon = Color(losttyHex: 0x8F8899)
     static let amber = Color(losttyHex: 0xE0A93B)
     static let green = Color(losttyHex: 0x3DD68C)
     static let red = Color(losttyHex: 0xF25C69)
     static let orange = Color(losttyHex: 0xD97757)
-    static let codeBack = Color(losttyHex: 0x110F15)
-    static let codeBar = Color(losttyHex: 0x1F1C25)
-    static let tableBand = Color(losttyHex: 0x201D25)
-    static let boxBack = Color(losttyHex: 0x1E1B24)
-    static let boxRule = Color(losttyHex: 0x3B3544)
-    static let boxHover = Color(losttyHex: 0x595167)
-    static let boxFocus = Color(losttyHex: 0xAF674F)
 
     /// Corners: tags, controls, cards.
     static let tagCorner: CGFloat = 4
     static let controlCorner: CGFloat = 6
-    static let cardCorner: CGFloat = 8
+    static let bandCorner: CGFloat = 8
+    static let cardCorner: CGFloat = 10
 
-    static let mono = Font.system(size: 12, design: .monospaced)
-    static let monoBold = Font.system(size: 12, weight: .semibold, design: .monospaced)
-    static let small = Font.system(size: 10.5, design: .monospaced)
-    static let tag = Font.system(size: 11, design: .monospaced)
-    static let code = Font.system(size: 11.5, design: .monospaced)
-    /// Added to the mono face's own line height for the mockup's 18-point lines.
-    static let leading: CGFloat = 3.7
-    /// Where every row's icon column starts, its width, and the gap to its text: the text starts at 30.
-    static let gutter: CGFloat = 8
+    /// Two sizes: the terminal's for everything you read, and one quiet size for times, hints and labels.
+    static let mono = Font.system(size: 13, design: .monospaced)
+    static let monoBold = Font.system(size: 13, weight: .semibold, design: .monospaced)
+    static let small = Font.system(size: 12, design: .monospaced)
+
+    /// A line a little taller than the terminal's, and what the 16-point mono face needs between lines to make it.
+    static let line: CGFloat = 20
+    static let leading: CGFloat = 4
+    /// Gaps are 6 or 12, a step is 24 tall, an option 28, a panel's first line 34.
+    static let gap: CGFloat = 12
+    /// Between the conversation's sections (a request, the steps, a reply and its parts): one blank line, as
+    /// between paragraphs.
+    static let section: CGFloat = line
+    static let halfGap: CGFloat = 6
+    static let row: CGFloat = 24
+    static let option: CGFloat = 28
+    static let bar: CGFloat = 34
+
+    /// The terminal's frame: its distance from the card's edges and its corner.
+    static let frameInset: CGFloat = 16
+    static let frameCorner: CGFloat = 10
+    /// Where every row's icon column starts, its width, and the gap to its text. In the frame, the text
+    /// starts where the terminal's does; everything ends `trailing` from the right.
+    static let gutter: CGFloat = 4
     static let iconColumn: CGFloat = 14
-    static let iconGap: CGFloat = 8
+    static let iconGap: CGFloat = 5
     static let textInset: CGFloat = gutter + iconColumn + iconGap
+    /// Steps sit one level under the replies: their icons start where a reply's words do, with a wider gap to
+    /// their own text.
+    static let stepIndent: CGFloat = textInset - gutter
+    static let stepGap: CGFloat = 8
+    static let stepInset: CGFloat = gutter + iconColumn + stepGap
+    static let trailing: CGFloat = 12
+}
+
+extension View {
+    /// Text on the view's lines: 20 points each, one line or many.
+    func orcaAgentLines(_ font: Font = OrcaAgentLook.mono) -> some View {
+        self.font(font).lineSpacing(OrcaAgentLook.leading).padding(.vertical, OrcaAgentLook.leading / 2)
+    }
 }
 
 /// What Claude's screen shows that its files don't: its mode and the menu it waits on.
@@ -239,6 +267,8 @@ enum OrcaAgentBlocks {
         var blocks: [Block] = []
         var words: [Substring] = [], code: [Substring] = [], table: [Substring] = []
         var items: [String] = [], ordered = false
+        // A blank line after an item: the next item goes on with the same list, as the terminal prints it.
+        var paused = false
         var language: String?
         func flush() {
             let joined = words.joined(separator: "\n").trimmingCharacters(in: .newlines)
@@ -246,6 +276,7 @@ enum OrcaAgentBlocks {
             words = []
             if !items.isEmpty { blocks.append(.list(items, ordered: ordered)) }
             items = []
+            paused = false
             if !table.isEmpty { blocks.append(contentsOf: Self.table(table)) }
             table = []
         }
@@ -277,7 +308,10 @@ enum OrcaAgentBlocks {
                 if !words.isEmpty || (!items.isEmpty && numbered != ordered) { flush() }
                 items.append(item)
                 ordered = numbered
-            } else if !items.isEmpty, !trimmed.isEmpty, line.first == " " {
+                paused = false
+            } else if !items.isEmpty, trimmed.isEmpty {
+                paused = true
+            } else if !items.isEmpty, !paused, line.first == " " {
                 items[items.count - 1] += " " + trimmed
             } else {
                 if !items.isEmpty { flush() }
@@ -470,7 +504,7 @@ enum OrcaAgentElapsed {
     }
 }
 
-/// A row's icon column: 14 points wide, its mark centred 15 points in from the row's edge.
+/// A row's icon column: 14 points wide, its mark centred in it.
 struct OrcaAgentIconColumn<Mark: View>: View {
     @ViewBuilder let mark: Mark
 
@@ -496,20 +530,20 @@ struct OrcaAgentRequest: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: OrcaAgentLook.iconGap) {
-            Text("❯").font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundStyle(OrcaAgentLook.orange)
-                .frame(width: OrcaAgentLook.iconColumn, height: 18)
-            Text(text).font(OrcaAgentLook.mono).lineSpacing(OrcaAgentLook.leading)
+            Text("❯").font(OrcaAgentLook.mono).fontWeight(.medium).foregroundStyle(OrcaAgentLook.orange)
+                .frame(width: OrcaAgentLook.iconColumn, height: OrcaAgentLook.line)
+            Text(text).orcaAgentLines().fontWeight(.medium)
                 .foregroundStyle(OrcaAgentLook.text).textSelection(.enabled)
-                .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             duration
                 .font(OrcaAgentLook.small).monospacedDigit()
-                .frame(height: 18)
-                .padding(.leading, 12)
+                .frame(height: OrcaAgentLook.line)
+                .padding(.leading, OrcaAgentLook.gap - OrcaAgentLook.iconGap)
                 .fixedSize()
         }
-        .padding(.vertical, 4)
-        .padding(.leading, OrcaAgentLook.gutter).padding(.trailing, 8)
-        .background(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner, style: .continuous).fill(OrcaAgentLook.raised))
+        .padding(.vertical, 8)
+        .padding(.leading, OrcaAgentLook.gutter).padding(.trailing, OrcaAgentLook.trailing)
+        .background(RoundedRectangle(cornerRadius: OrcaAgentLook.bandCorner).fill(OrcaAgentLook.band))
     }
 
     @ViewBuilder
@@ -562,11 +596,10 @@ struct OrcaAgentCountUp: View {
 }
 
 struct OrcaAgentStepIcon: View {
-    /// The mockup's marks: a pencil on its line for an edit, a folded page for a new file, one person for a helper.
+    /// The mockup's marks: a folded page for a new file, one person for a helper.
     static func symbol(_ tool: String?) -> String {
         switch tool {
         case "Write": "doc"
-        case "Edit", "MultiEdit", "NotebookEdit": "pencil.line"
         case "Task", "Agent": "person"
         default: OrcaAgentStepKind(tool).rawValue
         }
@@ -582,25 +615,81 @@ struct OrcaAgentStepIcon: View {
             if running {
                 OrcaAgentSpinner()
             } else if stopped {
-                Image(systemName: "stop").font(.system(size: 9)).foregroundStyle(OrcaAgentLook.faint)
+                Image(systemName: "stop").font(.system(size: 8.5)).foregroundStyle(OrcaAgentLook.faint)
             } else if failed {
-                Image(systemName: "xmark.circle").font(.system(size: 11)).foregroundStyle(OrcaAgentLook.red)
+                Image(systemName: "xmark.circle").font(.system(size: 10)).foregroundStyle(OrcaAgentLook.red)
+            } else if OrcaAgentStepKind(tool) == .edit, tool != "Write" {
+                OrcaAgentMark.pencil.stroked(12).foregroundStyle(OrcaAgentLook.icon)
             } else {
-                Image(systemName: Self.symbol(tool)).font(.system(size: 10.5)).foregroundStyle(OrcaAgentLook.icon)
+                Image(systemName: Self.symbol(tool)).font(.system(size: 10)).foregroundStyle(OrcaAgentLook.icon)
             }
         }
     }
 }
 
-/// A reply's mark: a 7-point dot with a faint halo.
-struct OrcaAgentReplyDot: View {
-    var body: some View {
-        Circle().fill(OrcaAgentLook.text).frame(width: 7, height: 7)
-            .background(Circle().fill(OrcaAgentLook.text.opacity(0.14)).frame(width: 11, height: 11))
+/// Marks the system set draws too solid or too busy at this size, as the mockup draws them.
+enum OrcaAgentMark: Shape {
+    /// A pencil on its line, on a 24-point grid.
+    case pencil
+    /// Two sheets, on a 16-point grid.
+    case copy
+
+    private var grid: CGFloat { self == .pencil ? 24 : 16 }
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        switch self {
+        case .pencil:
+            path.move(to: CGPoint(x: 4, y: 15))
+            path.addLine(to: CGPoint(x: 16, y: 3))
+            path.addQuadCurve(to: CGPoint(x: 20, y: 3), control: CGPoint(x: 18, y: 1))
+            path.addQuadCurve(to: CGPoint(x: 20, y: 7), control: CGPoint(x: 22, y: 5))
+            path.addLine(to: CGPoint(x: 8, y: 19))
+            path.addLine(to: CGPoint(x: 3, y: 20))
+            path.closeSubpath()
+            path.move(to: CGPoint(x: 14, y: 5))
+            path.addLine(to: CGPoint(x: 18, y: 9))
+            path.move(to: CGPoint(x: 12, y: 20))
+            path.addLine(to: CGPoint(x: 21, y: 20))
+        case .copy:
+            path.addRoundedRect(in: CGRect(x: 5, y: 5, width: 8.5, height: 8.5), cornerSize: CGSize(width: 1.5, height: 1.5))
+            path.move(to: CGPoint(x: 3, y: 10.5))
+            path.addLine(to: CGPoint(x: 3, y: 3.5))
+            path.addQuadCurve(to: CGPoint(x: 4.5, y: 2), control: CGPoint(x: 3, y: 2))
+            path.addLine(to: CGPoint(x: 11.5, y: 2))
+        }
+        return path.applying(CGAffineTransform(scaleX: rect.width / grid, y: rect.height / grid))
+    }
+
+    func stroked(_ size: CGFloat) -> some View {
+        stroke(style: StrokeStyle(lineWidth: size / grid * 1.5, lineCap: .round, lineJoin: .round)).frame(width: size, height: size)
     }
 }
 
-/// A small chip on a step row (the +3 −2 of an edit, a failure's Output) that opens a card under it.
+/// A text box's hint. A prompt loses its color while its box isn't focused, so the hint is drawn over the box.
+struct OrcaAgentHint: ViewModifier {
+    let words: String
+    let shows: Bool
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .leading) {
+            if shows {
+                Text(words).font(OrcaAgentLook.mono).foregroundStyle(OrcaAgentLook.faint).lineLimit(1)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+/// A reply's mark: a 6-point dot.
+struct OrcaAgentReplyDot: View {
+    var body: some View {
+        Circle().fill(OrcaAgentLook.text).frame(width: 6, height: 6)
+    }
+}
+
+/// A small chip on a step row (the +3 −2 of an edit, a failure's Output) that opens a card under it: words
+/// alone until the pointer is on it or its card is open.
 struct OrcaAgentChip<Label: View>: View {
     let open: Bool
     let tone: Color?
@@ -614,14 +703,14 @@ struct OrcaAgentChip<Label: View>: View {
             HStack(spacing: 4) {
                 label
                 Image(systemName: tone == nil ? "arrowtriangle.down.fill" : "chevron.down").font(.system(size: tone == nil ? 6 : 7, weight: .semibold))
-                    .foregroundStyle(tone == nil && open ? OrcaAgentLook.amber : Color.primary)
+                    .foregroundStyle(tone ?? (open ? OrcaAgentLook.text : OrcaAgentLook.faint))
                     .rotationEffect(.degrees(open ? 180 : 0))
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: open)
             }
             .font(OrcaAgentLook.small)
         }
         .buttonStyle(Face(tone: tone, open: open))
-        .modifier(WexKeyFocus(radius: OrcaAgentLook.controlCorner, action: act))
+        .modifier(WexKeyFocus(radius: OrcaAgentLook.tagCorner, action: act))
         .fixedSize()
         .help(help)
     }
@@ -645,14 +734,14 @@ struct OrcaAgentChip<Label: View>: View {
             @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
             var body: some View {
-                let shape = RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner, style: .continuous)
+                let shape = RoundedRectangle(cornerRadius: OrcaAgentLook.tagCorner, style: .continuous)
                 let lit = hovered || open
                 configuration.label
-                    .foregroundStyle(tone.map { _ in Color(losttyHex: 0xF0A1A9) } ?? (lit ? OrcaAgentLook.text : OrcaAgentLook.muted))
-                    .padding(.horizontal, tone == nil ? 5 : 8)
-                    .frame(height: tone == nil ? 16 : 20)
+                    .foregroundStyle(tone ?? (lit ? OrcaAgentLook.text : OrcaAgentLook.muted))
+                    .padding(.horizontal, OrcaAgentLook.halfGap)
+                    .frame(height: 18)
                     .background(shape.fill(fill(lit)))
-                    .overlay(shape.strokeBorder(edge(lit)))
+                    .contentShape(shape)
                     .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1)
                     .onHover { hovered = $0 }
                     .backport.pointerStyle(.link)
@@ -661,39 +750,28 @@ struct OrcaAgentChip<Label: View>: View {
             }
 
             private func fill(_ lit: Bool) -> Color {
-                if let tone { return tone.opacity(configuration.isPressed ? 0.24 : lit ? 0.18 : 0.11) }
-                if open { return OrcaAgentLook.amber.opacity(configuration.isPressed ? 0.18 : 0.12) }
-                return configuration.isPressed ? OrcaAgentLook.press : lit ? OrcaAgentLook.hover : OrcaAgentLook.raised
-            }
-
-            private func edge(_ lit: Bool) -> Color {
-                if let tone { return tone.opacity(lit ? 0.55 : 0.35) }
-                if open { return OrcaAgentLook.amber.opacity(0.42) }
-                return lit ? OrcaAgentLook.ruleStrong : OrcaAgentLook.rule
+                if let tone { return tone.opacity(configuration.isPressed ? 0.2 : lit ? 0.11 : 0) }
+                return configuration.isPressed ? OrcaAgentLook.press : lit ? OrcaAgentLook.band : .clear
             }
         }
     }
 }
 
-/// A card under a step or in a reply: a bar with its name and a Copy button, then its lines.
+/// A panel under a step or in a reply: its name and a Copy button on a quiet first line, then its lines.
 struct OrcaAgentCard<Bar: View, Content: View>: View {
-    var barHeight: CGFloat = 24
     @ViewBuilder let bar: Bar
     @ViewBuilder let content: Content
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: OrcaAgentLook.cardCorner, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) { bar }
-                .font(.system(size: 11, design: .monospaced)).foregroundStyle(OrcaAgentLook.faint)
-                .padding(.leading, 11).padding(.trailing, 8).padding(.vertical, 2)
-                .frame(minHeight: barHeight)
-                .background(OrcaAgentLook.codeBar)
+                .font(OrcaAgentLook.small).foregroundStyle(OrcaAgentLook.faint)
+                .padding(.horizontal, OrcaAgentLook.gap)
+                .padding(.top, 4).frame(height: OrcaAgentLook.bar)
             content
         }
-        .background(OrcaAgentLook.codeBack)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(OrcaAgentLook.ruleStrong))
+        .background(OrcaAgentLook.panel)
+        .clipShape(RoundedRectangle(cornerRadius: OrcaAgentLook.cardCorner))
     }
 }
 
@@ -706,17 +784,22 @@ struct OrcaAgentCopyButton: View {
     var body: some View {
         Button(action: copy) {
             HStack(spacing: 4) {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 9.5))
+                ZStack {
+                    if copied { Image(systemName: "checkmark").font(.system(size: 9)) } else { OrcaAgentMark.copy.stroked(11) }
+                }
+                .frame(width: 11, height: 11)
                 Text(copied ? "Copied" : "Copy")
             }
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(copied ? OrcaAgentLook.green : hovered ? OrcaAgentLook.text : OrcaAgentLook.muted)
-            .padding(.horizontal, 8).frame(height: 20)
+            .font(OrcaAgentLook.small)
+            .foregroundStyle(copied ? OrcaAgentLook.green : hovered ? OrcaAgentLook.text : OrcaAgentLook.faint)
+            .padding(.horizontal, OrcaAgentLook.halfGap).frame(height: 18)
             .contentShape(Rectangle())
         }
-        .buttonStyle(OrcaAgentHoverStyle(radius: OrcaAgentLook.controlCorner))
+        .buttonStyle(OrcaAgentHoverStyle())
         .onHover { hovered = $0 }
         .modifier(WexKeyFocus(radius: OrcaAgentLook.controlCorner, action: copy))
+        // Its words, not its hover tile, end on the bar's edge.
+        .padding(.trailing, -OrcaAgentLook.halfGap)
         .help("Copy")
         .accessibilityLabel(copied ? "Copied" : "Copy")
     }
@@ -730,7 +813,7 @@ struct OrcaAgentCopyButton: View {
     }
 }
 
-/// The box you type in, Astra's style, with the round send button outside it on the right (Stop while
+/// The box you type in, lit only while it has the keyboard, with the round send button outside it on the right (Stop while
 /// Claude works and the box is empty).
 struct OrcaAgentComposer: View {
     @ObservedObject var model: OrcaAgentFeed
@@ -744,23 +827,20 @@ struct OrcaAgentComposer: View {
 
     private var typed: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var stopping: Bool { busy && !typed }
-    private var border: Color {
-        if focus.wrappedValue { return OrcaAgentLook.boxFocus }
-        return hovered ? OrcaAgentLook.boxHover : OrcaAgentLook.boxRule
-    }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        HStack(alignment: .center, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+        let shape = RoundedRectangle(cornerRadius: OrcaAgentLook.cardCorner), lit = focus.wrappedValue
+        HStack(alignment: .center, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: OrcaAgentLook.iconGap) {
                 Text("❯").font(OrcaAgentLook.mono).foregroundStyle(OrcaAgentLook.orange)
-                TextField("", text: $draft, prompt: Text(placeholder).foregroundStyle(OrcaAgentLook.faint), axis: .vertical)
+                    .frame(width: OrcaAgentLook.iconColumn)
+                TextField("", text: $draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(OrcaAgentLook.mono)
-                    .lineSpacing(OrcaAgentLook.leading)
                     .foregroundStyle(OrcaAgentLook.text)
                     .lineLimit(1...6)
-                    .frame(minHeight: 18)
+                    .frame(minHeight: OrcaAgentLook.line)
+                    .modifier(OrcaAgentHint(words: placeholder, shows: draft.isEmpty))
                     .focused(focus)
                     .accessibilityLabel(placeholder)
                     .onSubmit(send)
@@ -777,40 +857,43 @@ struct OrcaAgentComposer: View {
                         if model.asksOwner { model.cancelMenu() } else { model.stop() }
                     }
             }
-            .padding(.vertical, 8).padding(.leading, 11).padding(.trailing, 6)
-            .background(shape.fill(OrcaAgentLook.boxBack))
-            .overlay(shape.strokeBorder(border))
+            .padding(.vertical, 10).padding(.leading, OrcaAgentLook.gutter).padding(.trailing, OrcaAgentLook.trailing)
+            .background(shape.fill(hovered && !lit ? OrcaAgentLook.band : OrcaAgentLook.panel))
+            .overlay(shape.strokeBorder(lit ? OrcaAgentLook.orange.opacity(0.7) : OrcaAgentLook.line2))
             .contentShape(shape)
             .onTapGesture { focus.wrappedValue = true }
             .onHover { hovered = $0 }
-            .animation(.easeOut(duration: 0.18), value: border)
+            .animation(.easeOut(duration: 0.18), value: lit)
+            .animation(.easeOut(duration: 0.18), value: hovered)
             Button(action: act) {
                 ZStack {
                     if stopping {
-                        RoundedRectangle(cornerRadius: 1.6).fill(OrcaAgentLook.orange).frame(width: 7, height: 7)
+                        RoundedRectangle(cornerRadius: 1.6).fill(OrcaAgentLook.orange).frame(width: 5, height: 5)
                     } else {
-                        Image(systemName: "arrow.up").font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(typed ? Color.white : OrcaAgentLook.faint)
+                        Image(systemName: "arrow.up").font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(typed ? OrcaAgentLook.header : OrcaAgentLook.faint)
                     }
                 }
-                .frame(width: 28, height: 28)
+                .frame(width: 32, height: 32)
                 .background(Circle().fill(fill))
                 .contentShape(Circle())
             }
             .buttonStyle(OrcaAgentRoundStyle())
-            .modifier(WexKeyFocus(radius: 14, action: act))
+            .modifier(WexKeyFocus(radius: 16, action: act))
             .help(stopping ? "Stop (Esc)" : "Send (Return)")
             .accessibilityLabel(stopping ? "Stop Claude" : busy ? "Queue message" : "Send message")
             .disabled(!typed && !busy)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: stopping)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: typed)
         }
+        .padding(.trailing, 1)
     }
 
     /// What the empty box says: Claude's suggestion (Tab takes it), or what to type now.
     private var placeholder: String {
         if !model.runsClaude { return "Claude isn't running · open the terminal to start it" }
         if busy { return "Queue a message for when Claude is done" }
+        if model.asksOwner, let kind = OrcaAgentAskKind.of(model), kind.takesWords { return kind.wordsPrompt }
         if let suggestion = model.suggestion { return suggestion + "   ⇥ tab" }
         if model.status == .stopped { return "What should Claude do instead?" }
         return "Message Claude"
@@ -846,7 +929,7 @@ struct OrcaAgentComposer: View {
 
     private var fill: Color {
         if stopping { return OrcaAgentLook.orange.opacity(0.14) }
-        return typed ? OrcaAgentLook.orange : OrcaAgentLook.raised
+        return typed ? OrcaAgentLook.text : OrcaAgentLook.raised
     }
 
     private func act() {
@@ -895,18 +978,19 @@ enum OrcaAgentInline {
                 text[run.range].foregroundColor = OrcaAgentLook.text
             }
             if intent.contains(.code) {
-                text[run.range].font = OrcaAgentLook.code
+                text[run.range].font = OrcaAgentLook.mono
                 text[run.range].foregroundColor = OrcaAgentLook.text
-                text[run.range].backgroundColor = OrcaAgentLook.raised
+                text[run.range].backgroundColor = OrcaAgentLook.band
                 codes.append(run.range)
             }
         }
         // A Text run can't have a border or padding: thin spaces on its tile stand in for the padding.
         for range in codes.reversed() {
-            // In the mono face a thin space is a full cell; the proportional face draws it thin.
-            var pad = AttributedString("\u{2009}\u{2009}")
+            // In the mono face a thin space is a full cell; the proportional face draws it thin. This one never
+            // breaks, so a word that wraps takes its padding along.
+            var pad = AttributedString("\u{202F}\u{202F}")
             pad.font = .system(size: 11.5)
-            pad.backgroundColor = OrcaAgentLook.raised
+            pad.backgroundColor = OrcaAgentLook.band
             text.insert(pad, at: range.upperBound)
             text.insert(pad, at: range.lowerBound)
         }
@@ -917,30 +1001,42 @@ enum OrcaAgentInline {
 /// A reply: headings, tables, lists, words with bold and code, and code cards with Copy.
 struct OrcaAgentReply: View {
     let text: String
+    /// A list's words; a plan's steps are brighter than the words around them.
+    var listInk = OrcaAgentLook.body
+
+    /// A list's mark and the space after it, in 8-point cells: "• ", "1. " or "10. " for a list of `count`.
+    static func markWidth(_ count: Int?) -> CGFloat {
+        count.map { CGFloat("\($0)".count + 2) * 8 } ?? 16
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: OrcaAgentLook.section) {
             ForEach(Array(OrcaAgentBlocks.split(text).enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .words(let words):
-                    Text(OrcaAgentInline.text(words)).font(OrcaAgentLook.mono)
-                        .lineSpacing(OrcaAgentLook.leading)
+                    Text(OrcaAgentInline.text(words)).orcaAgentLines()
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 case .heading(let words):
-                    Text(OrcaAgentInline.text(words, color: OrcaAgentLook.text)).font(OrcaAgentLook.monoBold)
-                        .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+                    Text(OrcaAgentInline.text(words, color: OrcaAgentLook.text)).orcaAgentLines(OrcaAgentLook.monoBold)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 case .list(let items, let ordered):
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                             HStack(alignment: .firstTextBaseline, spacing: 0) {
-                                Text(ordered ? "\(index + 1)." : "•").foregroundStyle(OrcaAgentLook.faint)
-                                    .frame(width: 21, alignment: ordered ? .leading : .center)
-                                Text(OrcaAgentInline.text(item)).lineSpacing(OrcaAgentLook.leading)
+                                Group {
+                                    if ordered {
+                                        Text("\(index + 1).").font(OrcaAgentLook.mono)
+                                    } else {
+                                        Circle().frame(width: 4, height: 4).padding(.leading, 3)
+                                            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4.5 }
+                                    }
+                                }
+                                .foregroundStyle(OrcaAgentLook.faint)
+                                .frame(width: Self.markWidth(ordered ? items.count : nil), alignment: .leading)
+                                Text(OrcaAgentInline.text(item, color: listInk)).orcaAgentLines()
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .font(OrcaAgentLook.mono)
-                            .frame(minHeight: 18)
                         }
                     }
                     .textSelection(.enabled)
@@ -954,7 +1050,8 @@ struct OrcaAgentReply: View {
     }
 }
 
-/// A markdown table: a header band in muted words, a rule under each row, number columns on the right.
+/// A markdown table on the text's own edges: quiet names over a rule, a fainter rule between rows, number
+/// columns on the right.
 struct OrcaAgentTable: View {
     let header: [String]
     let rows: [[String]]
@@ -970,38 +1067,38 @@ struct OrcaAgentTable: View {
     /// Columns share the width evenly, and a long cell wraps onto more lines.
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            line(header, color: OrcaAgentLook.faint).fontWeight(.medium).background(OrcaAgentLook.tableBand)
-            rule
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                line(row, color: OrcaAgentLook.text)
-                rule
+            line(header, color: { _ in OrcaAgentLook.faint }, top: 2).font(OrcaAgentLook.small)
+            Rectangle().fill(OrcaAgentLook.line2).frame(height: 1)
+            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                if index > 0 { Rectangle().fill(OrcaAgentLook.line1).frame(height: 1) }
+                line(row, color: { $0 == 0 ? OrcaAgentLook.text : OrcaAgentLook.body }, top: 6)
             }
         }
         .font(OrcaAgentLook.mono).monospacedDigit()
         .textSelection(.enabled)
-        .padding(.vertical, 2)
     }
 
-    private var rule: some View {
-        Rectangle().fill(OrcaAgentLook.rule).frame(height: 1)
-    }
-
-    private func line(_ cells: [String], color: Color) -> some View {
+    private func line(_ cells: [String], color: @escaping (Int) -> Color, top: CGFloat) -> some View {
         HStack(alignment: .top, spacing: 0) {
             ForEach(header.indices, id: \.self) { column in
-                cell(cells.indices.contains(column) ? cells[column] : "", column: column, color: color)
+                cell(cells.indices.contains(column) ? cells[column] : "", column: column, color: color(column))
+                    .padding(.leading, column == 0 ? 0 : OrcaAgentLook.gap)
+                    .padding(.trailing, column == header.count - 1 ? 0 : OrcaAgentLook.gap)
+                    .padding(.top, top).padding(.bottom, 6)
+                    .frame(maxWidth: .infinity, alignment: isRight(column) ? .trailing : .leading)
             }
         }
     }
 
     private func cell(_ words: String, column: Int, color: Color) -> some View {
-        let right = right.indices.contains(column) && right[column]
-        return Text(OrcaAgentInline.text(words, color: color))
-            .multilineTextAlignment(right ? .trailing : .leading)
+        Text(OrcaAgentInline.text(words, color: color))
+            .multilineTextAlignment(isRight(column) ? .trailing : .leading)
+            .lineSpacing(OrcaAgentLook.leading).padding(.vertical, OrcaAgentLook.leading / 2)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 9).padding(.vertical, 3)
-            .frame(maxWidth: .infinity, minHeight: 24, alignment: right ? .trailing : .leading)
+            .frame(minHeight: OrcaAgentLook.line)
     }
+
+    private func isRight(_ column: Int) -> Bool { right.indices.contains(column) && right[column] }
 
     /// A column of numbers ("17", "0.6s", "41k", "21%") lines up on the right; any other on the left.
     static func numeric(_ column: Int, of rows: [[String]]) -> Bool {
@@ -1016,17 +1113,16 @@ struct OrcaAgentCode: View {
     let code: String
 
     var body: some View {
-        OrcaAgentCard(barHeight: 26) {
+        OrcaAgentCard {
             Text(language.isEmpty ? "Code" : language.prefix(1).uppercased() + language.dropFirst())
-                .font(OrcaAgentLook.mono)
             Spacer(minLength: 8)
             OrcaAgentCopyButton(text: code)
         } content: {
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(Self.colored(code, language: language)).font(OrcaAgentLook.code).lineSpacing(3.3)
+                Text(Self.colored(code, language: language)).orcaAgentLines()
                     .textSelection(.enabled)
                     .fixedSize()
-                    .padding(.horizontal, 11).padding(.vertical, 8)
+                    .padding(.horizontal, OrcaAgentLook.gap).padding(.top, 2).padding(.bottom, OrcaAgentLook.gap)
             }
         }
     }
@@ -1039,13 +1135,12 @@ extension OrcaAgentCode {
         for run in OrcaAgentSyntax.runs(code, language: language) {
             var part = AttributedString(run.text)
             part.foregroundColor = switch run.kind {
-            case .keyword?: Color(losttyHex: 0xD896FF)
-            case .type?: Color(losttyHex: 0x7CC4FA)
-            case .call?: Color(losttyHex: 0xE0A93B)
+            case .keyword?: Color(losttyHex: 0xC9A6F0)
+            case .type?: Color(losttyHex: 0x93BCE8)
+            case .call?: Color(losttyHex: 0xE3BC72)
             case .string?: Color(losttyHex: 0xA8D8A0)
-            case .number?: Color(losttyHex: 0xF0B27A)
             case .comment?: OrcaAgentLook.faint
-            case nil: OrcaAgentLook.text
+            case .number?, nil: OrcaAgentLook.body
             }
             text += part
         }
@@ -1064,19 +1159,18 @@ struct OrcaAgentPatchCard: View {
             Spacer(minLength: 8)
             HStack(spacing: 6) {
                 Text("+\(diff.added)").foregroundStyle(OrcaAgentLook.green)
-                Text("−\(diff.removed)").foregroundStyle(OrcaAgentLook.red)
+                if diff.removed > 0 { Text("−\(diff.removed)").foregroundStyle(OrcaAgentLook.red) }
             }
-            .font(OrcaAgentLook.small)
         } content: {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(diff.lines.prefix(OrcaAgentDiff.shown).enumerated()), id: \.offset) { _, line in row(line) }
-                    if let more = diff.more { Text(more).foregroundStyle(OrcaAgentLook.faint).padding(.horizontal, 10) }
+                    if let more = diff.more { Text(more).foregroundStyle(OrcaAgentLook.faint).padding(.horizontal, OrcaAgentLook.gap) }
                 }
                 .font(OrcaAgentLook.mono)
-                .padding(.vertical, 4)
+                .padding(.top, 2).padding(.bottom, 10)
             }
-            .frame(maxHeight: 220)
+            .frame(maxHeight: 228)
             .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -1088,8 +1182,8 @@ struct OrcaAgentPatchCard: View {
             Text(text.isEmpty ? " " : text).lineLimit(1).truncationMode(.tail)
         }
         .foregroundStyle(Color(losttyHex: added ? 0xC5ECD5 : 0xFFC0C5))
-        .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+        .padding(.horizontal, OrcaAgentLook.gap)
+        .frame(maxWidth: .infinity, minHeight: OrcaAgentLook.line, alignment: .leading)
         .background(added ? Color(red: 20 / 255, green: 60 / 255, blue: 45 / 255).opacity(0.51)
             : Color(red: 75 / 255, green: 34 / 255, blue: 44 / 255).opacity(0.47))
     }
@@ -1107,25 +1201,25 @@ struct OrcaAgentOutputCard: View {
             OrcaAgentCopyButton(text: output)
         } content: {
             ScrollView(.vertical) {
-                Text(Self.marked(output)).font(.system(size: 11, design: .monospaced)).lineSpacing(3)
+                Text(Self.marked(output)).orcaAgentLines()
                     .textSelection(.enabled)
-                    .padding(.horizontal, 11).padding(.vertical, 6)
+                    .padding(.horizontal, OrcaAgentLook.gap).padding(.top, 2).padding(.bottom, OrcaAgentLook.gap)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: 140)
+            .frame(maxHeight: 180)
             .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
 extension OrcaAgentOutputCard {
-    /// The output with its error lines in the mockup's red, the rest muted.
+    /// The output with its error lines in the mockup's red.
     static func marked(_ output: String) -> AttributedString {
         var text = AttributedString()
         let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
         for (index, line) in lines.enumerated() {
             var part = AttributedString(String(line) + (index < lines.count - 1 ? "\n" : ""))
-            part.foregroundColor = bad(line) ? Color(losttyHex: 0xE7A3AA) : OrcaAgentLook.muted
+            part.foregroundColor = bad(line) ? Color(losttyHex: 0xE7A3AA) : OrcaAgentLook.body
             text += part
         }
         return text
@@ -1133,7 +1227,7 @@ extension OrcaAgentOutputCard {
 
     static func bad(_ line: Substring) -> Bool {
         let lower = line.lowercased()
-        return ["error", "fail", "no such file", "not found", "denied", "fatal", "exit code", "cannot", "traceback"].contains { lower.contains($0) }
+        return ["✗", "✘", "error", "fail", "no such file", "not found", "denied", "fatal", "exit code", "cannot", "traceback"].contains { lower.contains($0) }
     }
 }
 
@@ -1157,30 +1251,33 @@ struct OrcaAgentContextView: View {
             HStack(spacing: 10) {
                 Text("\(context.used) of \(context.limit) tokens").font(OrcaAgentLook.monoBold).foregroundStyle(OrcaAgentLook.text)
                 Rectangle().fill(OrcaAgentLook.rule).frame(width: 1, height: 12)
-                Text("\(context.percent)% used").foregroundStyle(OrcaAgentLook.muted)
+                Text("\(context.percent)% used").foregroundStyle(OrcaAgentLook.body)
             }
-            .frame(height: 18)
+            .frame(height: OrcaAgentLook.line)
             GeometryReader { space in
                 let parts = context.parts.filter { $0.percent > 0 }
                 let total = max(parts.map(\.percent).reduce(0, +), 1)
                 let room = max(0, space.size.width - CGFloat(max(parts.count - 1, 0)) * 2)
+                let widths = parts.map { max(2, room * $0.percent / total) }
+                // The widest part gives up what the smallest ones take to stay visible.
+                let over = widths.reduce(0, +) - room, widest = widths.max() ?? 0
                 HStack(spacing: 2) {
-                    ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                    ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
                         RoundedRectangle(cornerRadius: 2).fill(Self.color(part))
-                            .frame(width: max(2, room * part.percent / total))
+                            .frame(width: max(2, widths[index] - (index == widths.firstIndex(of: widest) ? over : 0)))
                     }
                 }
             }
             .frame(height: 8)
-            .padding(.top, 12).padding(.bottom, 8)
+            .padding(.top, OrcaAgentLook.gap).padding(.bottom, OrcaAgentLook.halfGap)
             ForEach(Array(context.parts.enumerated()), id: \.offset) { _, part in
                 HStack(spacing: 10) {
                     RoundedRectangle(cornerRadius: 2).fill(Self.color(part)).frame(width: 8, height: 8)
-                    Text(part.name).foregroundStyle(OrcaAgentLook.muted)
+                    Text(part.name).foregroundStyle(OrcaAgentLook.body)
                     Spacer(minLength: 8)
                     Text(part.tokens).foregroundStyle(OrcaAgentLook.text)
                 }
-                .frame(height: 24)
+                .frame(height: OrcaAgentLook.row)
             }
         }
         .font(OrcaAgentLook.mono).monospacedDigit()
@@ -1206,7 +1303,7 @@ struct OrcaAgentActionStyle: ButtonStyle {
             configuration.label
                 .font(OrcaAgentLook.mono)
                 .foregroundStyle(kind == .primary ? Color.white : OrcaAgentLook.text)
-                .padding(.horizontal, 11).frame(minHeight: 27)
+                .padding(.horizontal, OrcaAgentLook.gap).frame(minHeight: kind == .neutral ? OrcaAgentLook.bar : OrcaAgentLook.row)
                 .background(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner).fill(face))
                 .overlay(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner)
                     .strokeBorder(kind == .primary ? Color.clear : kind == .neutral ? OrcaAgentLook.ruleStrong : OrcaAgentLook.rule))
@@ -1232,21 +1329,23 @@ struct OrcaAgentActionStyle: ButtonStyle {
 /// Terminal links and choices.
 struct OrcaAgentHoverStyle: ButtonStyle {
     var radius: CGFloat = OrcaAgentLook.controlCorner
+    var tone = OrcaAgentLook.band
 
     func makeBody(configuration: Configuration) -> some View {
-        Face(configuration: configuration, radius: radius)
+        Face(configuration: configuration, radius: radius, tone: tone)
     }
 
     private struct Face: View {
         let configuration: Configuration
         let radius: CGFloat
+        let tone: Color
         @State private var hovered = false
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
             configuration.label
                 .background(RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(configuration.isPressed ? OrcaAgentLook.press : hovered ? OrcaAgentLook.hover : Color.clear))
+                    .fill(configuration.isPressed ? OrcaAgentLook.press : hovered ? tone : Color.clear))
                 .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
                 .onHover { hovered = $0 }
                 .backport.pointerStyle(.link)

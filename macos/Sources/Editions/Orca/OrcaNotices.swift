@@ -180,6 +180,8 @@ final class OrcaNotices {
         var wait: @MainActor (UUID) -> PaneWait? = { ClaudeRuntime.shared.waits[$0] }
         /// What a waiting agent asks to do.
         var action: @MainActor (UUID) -> String? = { ClaudeRuntime.shared.actions[$0] }
+        /// In a zone the owner muted: only its approval prompts get a banner.
+        var muted: @MainActor (UUID) -> Bool = { CanvasController.shared?.isMuted(pane: $0) == true }
         /// Holds a ticket it works on (`TicketQueue.working`).
         var holdsTicket: @MainActor (UUID) -> Bool = { pane in
             CanvasController.shared.map { TicketQueue.working($0.tickets)[pane] != nil } ?? false
@@ -285,7 +287,7 @@ final class OrcaNotices {
     }
 
     private func offer(_ banner: OrcaBanner, _ outcome: AgentNoticeOutcome) {
-        guard wantsBanner(outcome) else { return }
+        guard wantsBanner(outcome), outcome == .needsPermission || !world.muted(banner.pane) else { return }
         if let post = world.banner {
             post(banner)
         } else if started {

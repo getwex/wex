@@ -12,8 +12,8 @@ struct WexNowLineTests {
         #expect(short(.waiting, "Asks you: Merge it into main now, or wait for the other terminal?") == ["Has a question", nil])
         #expect(short(.waiting, "Needs your OK: Run rm") == ["Needs OK", nil])
         #expect(short(.failed, "Stopped by an error") == ["Error", nil])
-        #expect(short(.done, "Replied: The minimap redraws on every scroll, so I moved it") == [nil, "Replied"])
-        #expect(short(.done, "Turn ended. Still running: tests") == [nil, "Turn ended"])
+        #expect(short(.done, "Replied: The minimap redraws on every scroll, so I moved it") == [nil, nil])
+        #expect(short(.done, "Turn ended. Still running: tests") == [nil, nil])
     }
 
     @Test func aStepIsSaidByItsKind() {

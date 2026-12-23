@@ -24,6 +24,24 @@ struct OrcaVisualTests {
         #expect(OrcaVisual.page(try page("huge.html", bytes: OrcaVisual.sizeLimit + 1).path) == nil)
     }
 
+    @Test func aPageThatCannotOpenSaysWhy() throws {
+        let huge = try page("huge.html", bytes: OrcaVisual.sizeLimit + 1)
+        #expect(OrcaVisual.trouble(huge.path).title == "This page is too big to open")
+        #expect(OrcaVisual.trouble(huge.path).detail.contains("up to 5 MB"))
+        #expect(OrcaVisual.trouble(folder.appendingPathComponent("missing.html").path).title == "This page is gone")
+        #expect(OrcaVisual.trouble(try page("notes.md").path).title == "Wex can't open this page")
+    }
+
+    @MainActor @Test func aPageTooBigShowsWhyInsteadOfNothingUntilItFits() async throws {
+        let html = try page("chart.html", bytes: OrcaVisual.sizeLimit + 1)
+        let view = OrcaVisualView(page: html)
+        for _ in 0..<100 where !view.isOffline { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(view.trouble != nil)
+        _ = try page("chart.html")
+        view.reload()
+        #expect(view.trouble == nil)
+    }
+
     @Test func aLinkOrAPageInTheHomeFolderDoesNotOpen() throws {
         let html = try page("chart.html")
         let link = folder.appendingPathComponent("link.html")

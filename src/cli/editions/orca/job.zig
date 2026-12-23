@@ -5,6 +5,7 @@ const protocol = @import("../../claude/protocol.zig");
 const wex = @import("../../wex.zig");
 const claude_state = @import("../../claude_state.zig");
 const ticket = @import("../../ticket.zig");
+const captain = @import("captain.zig");
 
 pub const Options = struct {
     pub fn deinit(self: Options) void {
@@ -48,6 +49,7 @@ pub fn run(gpa: Allocator) !u8 {
     var out_buf: [256]u8 = undefined;
     var out = std.fs.File.stdout().writer(&out_buf);
     try out.interface.writeAll(reply(word));
+    if (captain.rules(alloc, wex.env("SURFACE").?, word)) |rules| try out.interface.print("{s}\n", .{rules});
     try out.interface.flush();
     return 0;
 }

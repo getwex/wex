@@ -77,15 +77,37 @@ final class OrcaAgentViewPanel: CanvasHostingView<OrcaAgentViewRoot> {
     override var acceptsFirstResponder: Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        if passThroughTop > 0, let superview {
+        // A Captain's one header is part of its chat, so a scroll there is the chat's too.
+        let chatScroll = CanvasScrollView.deliveringScroll != nil && model.headerRow == 0
+        if passThroughTop > 0, !chatScroll, let superview {
             let local = convert(point, from: superview)
             let scale = scale
             let fromTop = local.y / max(scale, 0.0001)
             let fromLeft = local.x / max(scale, 0.0001)
-            let onBar = fromTop < model.headerRow && fromLeft >= frame.width - passThroughRight
-            if fromTop >= 0, fromTop < passThroughTop, fromLeft >= 0, !onBar { return nil }
+            if Self.passesThrough(x: fromLeft, y: fromTop, width: frame.width, top: passThroughTop,
+                                  right: passThroughRight, row: model.headerRow) { return nil }
         }
         return super.hitTest(point)
+    }
+
+    /// A scroll the focused card claimed stays in it, as over a terminal: where nothing in the view scrolls
+    /// that way, such as the box or sideways in the chat, the canvas doesn't pan instead.
+    override func scrollWheel(with event: NSEvent) {
+        if let canvas = enclosingScrollView as? CanvasScrollView, canvas.scrollingList === self { return }
+        super.scrollWheel(with: event)
+    }
+
+    /// Whether a click in the header is the card's: all of it but its right end, `row` tall. A Captain's
+    /// header has no row of its own (0): its button takes clicks over the whole strip.
+    nonisolated static func passesThrough(x: CGFloat, y: CGFloat, width: CGFloat, top: CGFloat, right: CGFloat, row: CGFloat) -> Bool {
+        guard y >= 0, y < top, x >= 0 else { return false }
+        return x < width - right || y >= (row > 0 ? row : top)
+    }
+
+    /// Whether a click at `point` (in the window) is this view's, not the terminal's under it.
+    func covers(_ point: NSPoint) -> Bool {
+        guard let superview else { return false }
+        return hitTest(superview.convert(point, from: nil)) != nil
     }
 
     /// Lays out `card`'s view over `area`, the terminal's frame, adding or removing `panel`.
@@ -484,6 +506,8 @@ final class OrcaAgentFeed: ObservableObject {
         }
     }
     @Published var focusTick = 0
+    /// Words from the message box that answer the card Claude waits on; the card takes them.
+    @Published var typedAnswer: String?
     /// The shown pane's message held until its Claude is done.
     @Published private(set) var held: String?
     /// Messages held until their pane's Claude is done, each with the pane it goes to.
@@ -511,10 +535,17 @@ final class OrcaAgentFeed: ObservableObject {
     /// the turn with no hook after it).
     @Published private(set) var waitOver = false
     private var boxBackSince: Date?
+    /// Claude was started here but has shown no input box for a while: it asks something first, such as
+    /// whether you trust the folder, on the terminal under the view.
+    @Published private(set) var stuckStarting = false
+    private var noBoxSince: Date?
+    static let startSettles: TimeInterval = 5
     /// Claude's suggested next prompt, faint in its empty box.
     @Published private(set) var suggestion: String?
     /// When you pressed Stop, until Claude's file says so.
     @Published private(set) var stoppedAt: Date?
+    /// The calls running when you pressed Stop.
+    private var stoppedCalls: Set<String> = []
     /// Wex is typing answers into Claude's menu.
     @Published private(set) var answering = false
     private var screenRead = Date.distantPast
@@ -557,6 +588,7 @@ final class OrcaAgentFeed: ObservableObject {
         loaded = false
         items = []
         toolResults = [:]
+        stoppedCalls = []
         helpers = [:]
         latestPromptID = nil
         offset = 0
@@ -576,6 +608,7 @@ final class OrcaAgentFeed: ObservableObject {
         screenAsk = nil
         waitOver = false
         boxBackSince = nil
+        startSettled(boxShows: true)
         suggestion = nil
         stoppedAt = nil
         draftTick += 1
@@ -670,7 +703,7 @@ final class OrcaAgentFeed: ObservableObject {
         if batch.items.contains(where: { if case .you = $0.kind { true } else { $0.kind == .stopped } }) { stoppedAt = nil }
         if !batch.toolResults.isEmpty || trimmed {
             let calls = Set(all.compactMap(\.toolID))
-            toolResults = toolResults.merging(batch.toolResults) { _, new in new }.filter { calls.contains($0.key) }
+            toolResults = toolResults.merging(Self.settled(batch.toolResults, stopped: stoppedCalls)) { _, new in new }.filter { calls.contains($0.key) }
             if trimmed { helpers = helpers.filter { calls.contains($0.key) } }
         }
         items = all
@@ -701,7 +734,7 @@ final class OrcaAgentFeed: ObservableObject {
 
     // MARK: - What Claude does now
 
-    var working: Bool { paneID.map { !ClaudeRuntime.shared.phase($0).isOff } ?? false }
+    var working: Bool { paneID.map { ClaudeRuntime.shared.phase($0).inTurn } ?? false }
     var wait: PaneWait? { paneID.flatMap { ClaudeRuntime.shared.waits[$0] } }
     var step: String? { paneID.flatMap { ClaudeRuntime.shared.steps[$0]?.words } }
     /// Claude waits on you: the hooks say so, and the screen hasn't shown its box back since.
@@ -728,11 +761,16 @@ final class OrcaAgentFeed: ObservableObject {
     private func readScreen() {
         let asks = wait?.asksOwner == true
         guard let pane, runsClaude, asks || Date().timeIntervalSince(screenRead) >= 1 else {
-            if !runsClaude { forgetMode() }
+            if !runsClaude {
+                forgetMode()
+                startSettled(boxShows: true)
+            }
             return
         }
         screenRead = Date()
         let screen = TicketDelivery.screen(of: pane)
+        startSettled(boxShows: !items.isEmpty || working || asks || PaneSleep.shared.phase(pane.id) != nil
+            || TicketDelivery.input(in: screen) != .none)
         // No footer while a menu hides the box: the mode read last stays.
         if let found = OrcaAgentScreen.mode(screen) {
             if mode != found { mode = found }
@@ -750,6 +788,12 @@ final class OrcaAgentFeed: ObservableObject {
         let about = OrcaAgentScreen.asks(asked, menu)
         if screenAsk != about { screenAsk = about }
         readSuggestion()
+    }
+
+    private func startSettled(boxShows: Bool, now: Date = Date()) {
+        noBoxSince = boxShows ? nil : noBoxSince ?? now
+        let stuck = noBoxSince.map { now.timeIntervalSince($0) >= Self.startSettles } ?? false
+        if stuckStarting != stuck { stuckStarting = stuck }
     }
 
     private func forgetMode() {
@@ -847,6 +891,17 @@ final class OrcaAgentFeed: ObservableObject {
         refused()
     }
 
+    /// Claude Code writes the same words for a call you stopped as for one you refused: the ones running when you
+    /// pressed Stop read as stopped.
+    nonisolated static func settled(_ results: [String: OrcaAgentResult], stopped: Set<String>) -> [String: OrcaAgentResult] {
+        var results = results
+        for id in stopped where results[id]?.declined == true {
+            results[id]?.declined = false
+            results[id]?.stopped = true
+        }
+        return results
+    }
+
     /// Stops Claude, and marks its running step stopped at once: Claude Code tells no hook. A queued
     /// message goes back into the box, as Claude Code does with its own.
     func stop() {
@@ -857,6 +912,7 @@ final class OrcaAgentFeed: ObservableObject {
         }].compactMap(\.self)
         key(.escape, in: pane)
         stoppedAt = Date()
+        stoppedCalls.formUnion(items.compactMap(\.toolID).filter { toolResults[$0] == nil })
         if let text = takeHeld() { putBack(text) }
         refused()
         Task { @MainActor in await takeBack(prompts, in: bound) }
@@ -1068,6 +1124,8 @@ final class OrcaAgentFeed: ObservableObject {
         note = nil
         stoppedAt = nil
         suggestion = nil
+        // Asleep, reached from the keyboard with no click: it wakes, and the message waits for its box.
+        PaneSleep.shared.wake(pane.id)
         if working || asksOwner || sendingHere || queue[pane.id] != nil {
             let before = queue[pane.id]?.text
             queue[pane.id] = Queued(pane: pane, text: before.map { $0 + "\n\n" + text } ?? text)
@@ -1086,7 +1144,7 @@ final class OrcaAgentFeed: ObservableObject {
                 continue
             }
             let runtime = ClaudeRuntime.shared
-            guard runtime.phase(id).isOff, runtime.waits[id]?.asksOwner != true || (id == paneID && waitOver), !sending.contains(id), now >= entry.notBefore,
+            guard !runtime.phase(id).inTurn, runtime.waits[id]?.asksOwner != true || (id == paneID && waitOver), !sending.contains(id), now >= entry.notBefore,
                   OrcaStack.agent(in: pane) == .claude else { continue }
             queue[id] = nil
             type(entry.text, into: pane)
@@ -1110,7 +1168,7 @@ final class OrcaAgentFeed: ObservableObject {
             case .sent:
                 if here { note = nil }
                 // Compacting sends no hook as it starts: Working shows at once, and the working line ends it.
-                if text == "/compact", ClaudeRuntime.shared.phase(id).isOff { ClaudeRuntime.shared.apply(.busy, to: id) }
+                if text == "/compact", !ClaudeRuntime.shared.phase(id).inTurn { ClaudeRuntime.shared.apply(.busy, to: id) }
             case .refused:
                 let after = queue[id]?.text
                 queue[id] = Queued(pane: pane, text: after.map { text + "\n\n" + $0 } ?? text, notBefore: Date().addingTimeInterval(2))
@@ -1153,7 +1211,28 @@ final class OrcaAgentFeed: ObservableObject {
         ClaudeRuntime.shared.apply(.idle, to: paneID, wait: .finished)
     }
 
+    /// Start Claude was pressed, until Claude shows or a while passes.
+    @Published private(set) var starting = false
+
+    /// Starts Claude at the pane's free shell; one running something else shows its terminal instead.
+    func startClaude() {
+        guard !runsClaude, !starting, let pane else { return }
+        guard !pane.needsConfirmQuit else { return showTerminal() }
+        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+        starting = true
+        PaneTyping.type(pane.id, [.clearLine, .text(TerminalAgent.claude.commandLine([])), .enter])
+        Task { @MainActor [weak self] in
+            for _ in 0..<40 {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self, !self.runsClaude else { break }
+            }
+            self?.starting = false
+        }
+    }
+
     func showTerminal() {
+        // What it asked for: the terminal shows what was typed.
+        note = nil
         OrcaAgentViews.shared.showTerminal(card, true)
         if let pane { cardController?.focusSurface(pane) }
     }
@@ -1263,13 +1342,12 @@ struct OrcaAgentConversation: View {
     @State private var reveal: String?
     /// Bumped by each change of the room above the box; only the last one scrolls.
     @State private var settling = 0
-    /// The conversation's height, which a plan's box fits into with your request above it.
-    @State private var room: CGFloat = 0
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isCaptain: Bool { model.paneID.map { captain.isCaptain($0) } ?? false }
     private var zone: String? { model.paneID.flatMap { captain.zones[$0]?.name } }
+    private var needYou: Int { model.paneID.flatMap { captain.zones[$0]?.needYou } ?? 0 }
     private var zoneTerminals: [String] { model.paneID.flatMap { captain.zones[$0]?.terminals } ?? [] }
 
     var body: some View {
@@ -1277,14 +1355,12 @@ struct OrcaAgentConversation: View {
             if isCaptain {
                 OrcaCaptainHeaderView(zone: zone) { model.showTerminal() }
                 Rectangle().fill(OrcaCaptainMetrics.barRule).frame(height: 1)
-                conversation
-                bottom
-            } else {
-                conversation
-                bottom
             }
+            conversation
+            bottom
         }
-        .background(isCaptain ? OrcaCaptainMetrics.pane : OrcaAgentLook.header)
+        .modifier(OrcaAgentTerminalFrame(on: !isCaptain))
+        .background(isCaptain ? OrcaCaptainMetrics.pane : OrcaAgentLook.surface)
         .onChange(of: model.focusTick) { _, _ in
             // The card above the box takes the keyboard while Claude asks.
             guard isCaptain || !model.asksOwner else { return }
@@ -1307,34 +1383,44 @@ struct OrcaAgentConversation: View {
     private var conversation: some View {
         if !model.runsClaude {
             if isCaptain {
-                OrcaCaptainEmptyView(ready: false)
+                OrcaCaptainEmptyView(state: .notRunning, starting: model.starting) { model.startClaude() }
             } else {
                 notRunning
             }
+        } else if isCaptain, model.stuckStarting, model.held == nil {
+            OrcaCaptainEmptyView(state: .asksFirst)
         } else if model.fresh {
             if isCaptain {
-                OrcaCaptainEmptyView(ready: true, zone: zone)
+                OrcaCaptainEmptyView(state: .ready, zone: zone, needYou: needYou)
             } else {
                 ready
             }
         } else if isCaptain && model.items.isEmpty && model.held == nil {
-            OrcaCaptainEmptyView(ready: true, zone: zone)
+            OrcaCaptainEmptyView(state: .ready, zone: zone, needYou: needYou)
         } else if model.items.isEmpty && model.held == nil {
             reading
         } else {
             ScrollViewReader { reader in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: isCaptain ? 18 : 8) {
-                        ForEach(groups, id: \.id) { group($0) }
+                    let all = groups, gap = isCaptain ? 18 : OrcaAgentLook.section
+                    // The gaps go above each row, so none is left under the last line. The end stays in the
+                    // stack: a jump to it finds its rows, where one outside lands on the stack's guessed height.
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(all, id: \.id) { group($0).padding(.top, $0.id == all.first?.id ? 0 : gap) }
                         if let held = model.held {
-                            if isCaptain { heldRow(held) } else { queuedPrompt(held) }
+                            SwiftUI.Group {
+                                if isCaptain { heldRow(held) } else { queuedPrompt(held) }
+                            }
+                            .padding(.top, all.isEmpty ? 0 : gap)
                         }
-                        Color.clear.frame(height: 1).id("end")
+                        Color.clear.frame(height: 1).padding(.top, isCaptain ? 18 : 0).id("end")
                     }
-                    .padding(isCaptain ? EdgeInsets(top: 22, leading: 28, bottom: 12, trailing: 28) : EdgeInsets(top: 10, leading: 12, bottom: 8, trailing: 12))
+                    .padding(isCaptain ? EdgeInsets(top: 22, leading: 28, bottom: 12, trailing: 28)
+                        : EdgeInsets(top: OrcaAgentLook.halfGap, leading: OrcaAgentLook.halfGap, bottom: 0, trailing: OrcaAgentLook.halfGap))
                     .frame(maxWidth: isCaptain ? 760 : .infinity, alignment: .leading)
                     .frame(maxWidth: .infinity)
                 }
+                .modifier(OrcaAgentKeepsEnd { reader.scrollTo("end", anchor: .bottom) })
                 .onAppear { reader.scrollTo("end", anchor: .bottom) }
                 .onChange(of: model.items.last) { _, _ in
                     reader.scrollTo("end", anchor: .bottom)
@@ -1353,8 +1439,7 @@ struct OrcaAgentConversation: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { reader.scrollTo("end", anchor: .bottom) }
                 }
                 // The ask card grows as Claude's menu is read: once it settles, the asking step sits just above it.
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                    room = height
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
                     if model.asksOwner, !isCaptain { settle(reader) }
                 }
                 .onChange(of: model.asksOwner) { _, asks in
@@ -1389,9 +1474,9 @@ struct OrcaAgentConversation: View {
         let tick = settling
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             guard tick == settling else { return }
-            // A plan asks with its card and the plan box: your request stays in view at the top, as the mockup has it.
-            if case .plan? = OrcaAgentAskKind.of(model), let prompt = model.latestPromptID {
-                reader.scrollTo(prompt, anchor: .top)
+            // A plan is read from its top: a short one ends just above the card, a long one starts at its first line.
+            if case .plan(let item)? = OrcaAgentAskKind.of(model) {
+                reader.scrollTo(item.id, anchor: .top)
             } else {
                 reader.scrollTo("end", anchor: .bottom)
             }
@@ -1412,8 +1497,8 @@ struct OrcaAgentConversation: View {
         VStack(spacing: 10) {
             Text("Claude isn't running here").font(OrcaAgentLook.mono).foregroundStyle(WexTheme.textPrimary)
             Text("It quit or hasn't started. Its conversation is saved; start it again in the terminal.")
-                .font(OrcaAgentLook.mono).foregroundStyle(WexTheme.textSecondary).multilineTextAlignment(.center)
-                .frame(maxWidth: 320)
+                .orcaAgentLines().foregroundStyle(WexTheme.textSecondary).multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
             Button { model.showTerminal() } label: { Label("Open terminal", systemImage: "terminal") }
                 .buttonStyle(OrcaAgentActionStyle(kind: .neutral))
                 .padding(.top, 4)
@@ -1468,8 +1553,7 @@ struct OrcaAgentConversation: View {
             case .plan(let text):
                 if !isCaptain {
                     let result = item.toolID.flatMap { model.toolResults[$0] }
-                    OrcaAgentPlanCard(text: text, file: item.planFile, approved: result.map { !$0.declined && !$0.stopped && !$0.failed } ?? false,
-                                      bodyHeight: OrcaAgentPlanCard.bodyHeight(room: room))
+                    OrcaAgentPlanCard(text: text, file: item.planFile, approved: result.map { !$0.declined && !$0.stopped && !$0.failed } ?? false)
                 }
             case .stopped:
                 if !isCaptain { stoppedNote }
@@ -1499,7 +1583,7 @@ struct OrcaAgentConversation: View {
                 ForEach(cards) { part in
                     OrcaCaptainAttachmentView(part: part, pane: pane, captain: captain, extras: false).padding(.top, 12)
                 }
-                let named = parts.flatMap { $0.terminals ?? [] }.filter { !text.contains($0) }
+                let named = parts.flatMap { $0.terminals ?? [] }.filter { OrcaCaptainWords.whole($0, in: text[...]) == nil }
                 if !named.isEmpty {
                     HStack(spacing: 6) {
                         ForEach(named, id: \.self) { name in OrcaCaptainTerminalChip(name: name) { captain.visit(name, from: pane) } }
@@ -1588,10 +1672,10 @@ struct OrcaAgentConversation: View {
     /// A row on the icon column's grid: its mark centred in the column, its content at the text inset.
     private func row<Mark: View, Content: View>(@ViewBuilder mark: () -> Mark, @ViewBuilder content: () -> Content) -> some View {
         HStack(alignment: .top, spacing: OrcaAgentLook.iconGap) {
-            OrcaAgentIconColumn { mark() }.frame(height: 18)
+            OrcaAgentIconColumn { mark() }.frame(height: OrcaAgentLook.line)
             content().frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.leading, OrcaAgentLook.gutter)
+        .padding(.leading, OrcaAgentLook.gutter).padding(.trailing, OrcaAgentLook.trailing)
     }
 
     private func reply(_ text: String) -> some View {
@@ -1607,7 +1691,7 @@ struct OrcaAgentConversation: View {
         row {
             RoundedRectangle(cornerRadius: 2).fill(OrcaAgentLook.faint).frame(width: 8, height: 8)
         } content: {
-            Text("You stopped Claude.").font(OrcaAgentLook.mono).foregroundStyle(OrcaAgentLook.faint)
+            Text("You stopped Claude.").orcaAgentLines().foregroundStyle(OrcaAgentLook.faint)
         }
     }
 
@@ -1619,7 +1703,7 @@ struct OrcaAgentConversation: View {
             if let context = OrcaAgentContext.parse(printed), !context.parts.isEmpty {
                 OrcaAgentContextView(context: context)
             } else {
-                Text(OrcaAgentANSI.strip(printed)).font(OrcaAgentLook.mono).lineSpacing(OrcaAgentLook.leading)
+                Text(OrcaAgentANSI.strip(printed)).orcaAgentLines()
                     .foregroundStyle(OrcaAgentLook.body).textSelection(.enabled)
             }
         }
@@ -1641,11 +1725,11 @@ struct OrcaAgentConversation: View {
         }
         return VStack(alignment: .leading, spacing: 0) {
             if folds {
-                HStack(spacing: 8) {
+                HStack(spacing: OrcaAgentLook.halfGap) {
                     Button(action: toggle) {
-                        HStack(spacing: OrcaAgentLook.iconGap) {
+                        HStack(spacing: OrcaAgentLook.stepGap) {
                             OrcaAgentIconColumn {
-                                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
                                     .rotationEffect(.degrees(open ? 90 : 0))
                                     .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: open)
                             }
@@ -1655,15 +1739,15 @@ struct OrcaAgentConversation: View {
                             }
                         }
                         .font(OrcaAgentLook.mono).foregroundStyle(OrcaAgentLook.muted)
-                        .padding(.leading, OrcaAgentLook.gutter - 1).padding(.trailing, 4)
-                        .frame(height: 20)
+                        .padding(.leading, OrcaAgentLook.gutter).padding(.trailing, OrcaAgentLook.halfGap)
+                        .frame(height: OrcaAgentLook.row)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(OrcaAgentHoverStyle())
+                    .buttonStyle(OrcaAgentHoverStyle(tone: OrcaAgentLook.panel))
                     .modifier(WexKeyFocus(radius: OrcaAgentLook.controlCorner, action: toggle))
                     .accessibilityLabel(open ? "Fold \(group.stepItems.count) steps" : "Show \(group.stepItems.count) steps")
                     .help(open ? "Fold the steps" : "Show each step")
-                    if !open, let edit { diffChip(edit) }
+                    if !open, let edit { diffChip(edit).padding(.leading, 6) }
                 }
                 if !open, let edit { cardsUnder(edit, result: nil) }
             }
@@ -1681,6 +1765,9 @@ struct OrcaAgentConversation: View {
                 }
             }
         }
+        // A step's row is taller than its line: this keeps the gaps around the steps the same as between words.
+        .padding(.vertical, (OrcaAgentLook.line - OrcaAgentLook.row) / 2)
+        .padding(.leading, OrcaAgentLook.stepIndent)
     }
 
     /// Whether a helper still works: its meta file says so, or, when it doesn't, its call has no result yet.
@@ -1705,7 +1792,7 @@ struct OrcaAgentConversation: View {
                           tags: [String] = [], end: Date? = nil) -> some View {
         let failed = result?.failed == true
         let halted = stopped || result?.stopped == true || result?.declined == true
-        return HStack(spacing: OrcaAgentLook.iconGap) {
+        return HStack(spacing: OrcaAgentLook.stepGap) {
             OrcaAgentStepIcon(tool: item.tool, running: running, failed: failed, stopped: halted)
             if let answers = result?.answers, let ask = item.ask {
                 (Text(ask.questions.count == 1 ? "Asked a question" : "Asked \(ask.questions.count) questions")
@@ -1715,14 +1802,20 @@ struct OrcaAgentConversation: View {
             } else if case .step(let words) = item.kind {
                 Text(TurnMask.masked(words)).font(OrcaAgentLook.mono)
                     .strikethrough(halted, color: OrcaAgentLook.muted.opacity(0.35))
-                    .foregroundStyle(failed ? OrcaAgentLook.red : halted ? OrcaAgentLook.faint : running ? OrcaAgentLook.text : OrcaAgentLook.muted)
+                    .foregroundStyle(failed ? OrcaAgentLook.red : running ? OrcaAgentLook.text : OrcaAgentLook.muted)
                     .lineLimit(1).truncationMode(.tail)
             }
-            ForEach(tags, id: \.self) { tag in
-                Text("· " + tag).font(OrcaAgentLook.tag).foregroundStyle(OrcaAgentLook.faint).fixedSize()
+            HStack(spacing: OrcaAgentLook.halfGap) {
+                ForEach(tags, id: \.self) { tag in
+                    Text("· " + tag).font(OrcaAgentLook.small).foregroundStyle(OrcaAgentLook.faint).fixedSize()
+                }
+                SwiftUI.Group {
+                    diffChip(item)
+                    if failed, result?.output != nil { outputChip(item) }
+                }
+                .padding(.leading, OrcaAgentLook.gutter)
             }
-            diffChip(item)
-            if failed, result?.output != nil { outputChip(item) }
+            .padding(.leading, OrcaAgentLook.halfGap - OrcaAgentLook.stepGap + 4)
             Spacer(minLength: 0)
             SwiftUI.Group {
                 if halted {
@@ -1737,12 +1830,12 @@ struct OrcaAgentConversation: View {
             }
             .font(OrcaAgentLook.small).monospacedDigit().fixedSize()
         }
-        .frame(height: 20)
-        .padding(.leading, OrcaAgentLook.gutter)
+        .frame(height: OrcaAgentLook.row)
+        .padding(.leading, OrcaAgentLook.gutter).padding(.trailing, OrcaAgentLook.trailing)
         .overlay(alignment: .topLeading) {
             if !last {
-                Rectangle().fill(OrcaAgentLook.rule).frame(width: 1, height: 6)
-                    .offset(x: OrcaAgentLook.gutter + OrcaAgentLook.iconColumn / 2 - 0.5, y: 17)
+                Rectangle().fill(OrcaAgentLook.line2).frame(width: 1, height: 8)
+                    .offset(x: OrcaAgentLook.gutter + OrcaAgentLook.iconColumn / 2 - 0.5, y: 20)
             }
         }
     }
@@ -1753,7 +1846,7 @@ struct OrcaAgentConversation: View {
         return VStack(alignment: .leading, spacing: 0) {
             if helper.total > shown.count {
                 Text("\(helper.total - shown.count) earlier steps").font(OrcaAgentLook.mono).foregroundStyle(OrcaAgentLook.faint)
-                    .frame(height: 20).padding(.leading, OrcaAgentLook.textInset)
+                    .frame(height: OrcaAgentLook.row).padding(.leading, OrcaAgentLook.stepInset)
             }
             ForEach(shown) { step in
                 let last = step.id == helper.steps.last?.id
@@ -1762,11 +1855,13 @@ struct OrcaAgentConversation: View {
                 cardsUnder(step, result: result)
             }
         }
-        .padding(.leading, 6.5)
-        .overlay(alignment: .leading) { Rectangle().fill(OrcaAgentLook.rule).frame(width: 1) }
-        .padding(.leading, 14.5)
-        .padding(.bottom, 2)
+        // The rail runs under its helper's mark, and its steps' marks start in the text column.
+        .padding(.leading, OrcaAgentLook.stepInset - OrcaAgentLook.gutter - Self.rail)
+        .overlay(alignment: .leading) { Rectangle().fill(OrcaAgentLook.line2).frame(width: 1) }
+        .padding(.leading, Self.rail)
     }
+
+    private static let rail = OrcaAgentLook.gutter + OrcaAgentLook.iconColumn / 2 - 0.5
 
     private static func key(_ item: OrcaAgentItem) -> String { item.toolID ?? "item-\(item.id)" }
 
@@ -1785,7 +1880,7 @@ struct OrcaAgentConversation: View {
             OrcaAgentChip(open: open, tone: nil, help: open ? "Hide the change" : "Show the change", action: { toggleCard(key) }, label: {
                 HStack(spacing: 4) {
                     Text("+\(diff.added)").foregroundStyle(OrcaAgentLook.green)
-                    Text("−\(diff.removed)").foregroundStyle(OrcaAgentLook.red)
+                    if diff.removed > 0 { Text("−\(diff.removed)").foregroundStyle(OrcaAgentLook.red) }
                 }
             })
             .accessibilityLabel(open ? "Hide the change" : "Show \(diff.added) additions and \(diff.removed) removals")
@@ -1805,12 +1900,12 @@ struct OrcaAgentConversation: View {
     private func cardsUnder(_ item: OrcaAgentItem, result: OrcaAgentResult?) -> some View {
         let key = Self.key(item)
         if cards.contains("diff:" + key), let diff = item.diff {
-            OrcaAgentPatchCard(diff: diff).padding(.leading, OrcaAgentLook.textInset).padding(.top, 4).padding(.bottom, 6)
+            OrcaAgentPatchCard(diff: diff).modifier(OrcaAgentUnderStep())
                 .id("card:diff:" + key)
                 .transition(.opacity.combined(with: .offset(y: -3)))
         }
         if cards.contains("out:" + key), let output = result?.output {
-            OrcaAgentOutputCard(title: "Output", output: output).padding(.leading, OrcaAgentLook.textInset).padding(.top, 2).padding(.bottom, 4)
+            OrcaAgentOutputCard(title: "Output", output: output).modifier(OrcaAgentUnderStep())
                 .id("card:out:" + key)
                 .transition(.opacity.combined(with: .offset(y: -3)))
         }
@@ -1818,14 +1913,14 @@ struct OrcaAgentConversation: View {
 
     /// Your next message, waiting until Claude is done, with Edit and Cancel.
     private func queuedPrompt(_ text: String) -> some View {
-        let shape = RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: OrcaAgentLook.bandCorner)
         return HStack(spacing: OrcaAgentLook.iconGap) {
             Text("❯").fontWeight(.medium).foregroundStyle(OrcaAgentLook.orange).frame(width: OrcaAgentLook.iconColumn)
             Text(text).foregroundStyle(OrcaAgentLook.muted).lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .help(text)
             HStack(spacing: 2) {
-                Text("Queued").font(.system(size: 10, design: .monospaced)).foregroundStyle(OrcaAgentLook.faint).padding(.trailing, 6)
+                Text("Queued").font(OrcaAgentLook.small).foregroundStyle(OrcaAgentLook.faint).padding(.trailing, OrcaAgentLook.halfGap)
                 OrcaAgentMiniLink(title: "Edit", help: "Edit the queued message") {
                     if let held = model.takeHeld() { draft = draft.isEmpty ? held : held + "\n" + draft }
                     focused = true
@@ -1834,9 +1929,9 @@ struct OrcaAgentConversation: View {
             }
         }
         .font(OrcaAgentLook.mono)
-        .padding(.leading, OrcaAgentLook.gutter - 1).padding(.trailing, 8).padding(.vertical, 3)
-        .background(shape.fill(OrcaAgentLook.raised.opacity(0.55)))
-        .overlay(shape.strokeBorder(OrcaAgentLook.ruleStrong, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+        .padding(.leading, OrcaAgentLook.gutter).padding(.trailing, OrcaAgentLook.halfGap)
+        .frame(height: OrcaAgentLook.bar)
+        .overlay(shape.strokeBorder(OrcaAgentLook.line2, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
         .transition(.opacity.combined(with: .offset(y: 4)))
     }
 
@@ -1876,7 +1971,7 @@ struct OrcaAgentConversation: View {
     private var captainBottom: some View {
         VStack(alignment: .leading, spacing: 9) {
             status
-            if let pane = model.paneID, captain.pending(pane) == nil, !model.working, model.held == nil {
+            if let pane = model.paneID, captain.pending(pane) == nil, !model.working, !model.stuckStarting, model.held == nil {
                 OrcaCaptainSuggestionsView(quiet: model.items.isEmpty) { model.send($0) }
             }
             HStack(spacing: 8) {
@@ -1914,17 +2009,17 @@ struct OrcaAgentConversation: View {
 
     /// Claude's ask or error, a note on why a send didn't go, then the box: the box keeps its place.
     private var plainBottom: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: OrcaAgentLook.gap) {
             status
             if let note = model.note {
-                Text(note).font(OrcaAgentLook.mono).foregroundStyle(OrcaAgentLook.muted).padding(.leading, OrcaAgentLook.gutter)
+                Text(note).orcaAgentLines().foregroundStyle(OrcaAgentLook.muted).padding(.leading, OrcaAgentLook.textInset)
             }
             OrcaAgentComposer(model: model, draft: $draft, focus: $focused,
                               busy: model.working && !model.asksOwner, send: send)
                 .disabled(!model.runsClaude)
                 .opacity(model.runsClaude ? 1 : 0.5)
         }
-        .padding(EdgeInsets(top: 2, leading: 12, bottom: 10, trailing: 12))
+        .padding(EdgeInsets(top: 13, leading: OrcaAgentLook.halfGap, bottom: OrcaAgentLook.halfGap, trailing: OrcaAgentLook.halfGap))
     }
 
     @ViewBuilder
@@ -1936,15 +2031,14 @@ struct OrcaAgentConversation: View {
             case .permission?, .question?:
                 if let kind = OrcaAgentAskKind.of(model) { OrcaAgentDock(model: model, kind: kind).id(kind.key) }
             case .failed? where !model.working:
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.octagon.fill").font(OrcaAgentLook.mono).foregroundStyle(OrcaAgentLook.red)
+                HStack(spacing: OrcaAgentLook.iconGap) {
+                    OrcaAgentIconColumn { Image(systemName: "exclamationmark.octagon.fill").font(.system(size: 12)).foregroundStyle(OrcaAgentLook.red) }
                     Text("Claude's turn ended with an error.").font(OrcaAgentLook.mono).foregroundStyle(WexTheme.textPrimary)
                     Spacer(minLength: 4)
                     Button("Show output") { model.showTerminal() }.buttonStyle(OrcaAgentActionStyle(kind: .quiet))
                 }
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 10).fill(OrcaAgentLook.red.opacity(0.08)))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(OrcaAgentLook.red.opacity(0.3)))
+                .padding(.leading, OrcaAgentLook.gutter).padding(.trailing, OrcaAgentLook.halfGap).padding(.vertical, OrcaAgentLook.halfGap)
+                .background(RoundedRectangle(cornerRadius: OrcaAgentLook.cardCorner).fill(OrcaAgentLook.red.opacity(0.11)))
             default: EmptyView()
             }
         }
@@ -1974,7 +2068,16 @@ struct OrcaAgentConversation: View {
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.12)))
         default:
-            if model.working {
+            if model.stuckStarting {
+                HStack(spacing: 8) {
+                    Circle().fill(Color.orange).frame(width: 7, height: 7)
+                    Text("Claude hasn't started. It may be asking you something.").font(.system(size: 12)).foregroundStyle(WexTheme.textPrimary)
+                    Spacer()
+                    Button("Answer in the terminal") { model.showTerminal() }.buttonStyle(OrcaAgentChoiceStyle(primary: true))
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.12)))
+            } else if model.working {
                 HStack(spacing: 7) {
                     ProgressView().controlSize(.mini)
                     Text(model.step ?? "Thinking…").font(.system(size: 11.5)).foregroundStyle(WexTheme.textSecondary).lineLimit(1)
@@ -1987,7 +2090,62 @@ struct OrcaAgentConversation: View {
         let text = draft
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+        // While Claude asks, the words answer it: a message would only wait for the answer.
+        if !isCaptain, model.asksOwner, OrcaAgentAskKind.of(model)?.takesWords == true {
+            model.typedAnswer = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            draft = ""
+            return
+        }
         if model.send(text) { draft = "" }
+    }
+}
+
+/// The frame a terminal has in its card: space all round, a thin edge and the shell's dark inside.
+struct OrcaAgentTerminalFrame: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: on ? OrcaAgentLook.frameCorner : 0, style: .circular)
+        content
+            .padding(on ? 1 : 0)
+            .background(shape.fill(on ? OrcaAgentLook.shell : .clear))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(on ? OrcaAgentLook.text.opacity(0.06) : .clear))
+            .padding(on ? OrcaAgentLook.frameInset : 0)
+    }
+}
+
+/// Keeps the last line above the box when the box grows as you type, unless you've scrolled up, and brings
+/// it back when the conversation turns out shorter than guessed: a long one's rows are measured only as they
+/// show, so the first jump to the end can land past it, on nothing.
+struct OrcaAgentKeepsEnd: ViewModifier {
+    let toEnd: () -> Void
+
+    private struct Place: Equatable {
+        var height: CGFloat
+        var atEnd: Bool
+        var pastEnd: Bool
+    }
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) {
+            content.onScrollGeometryChange(for: Place.self) { scroll in
+                Place(height: scroll.containerSize.height, atEnd: scroll.visibleRect.maxY >= scroll.contentSize.height - 2,
+                      pastEnd: scroll.visibleRect.maxY > scroll.contentSize.height + 2)
+            } action: { old, new in
+                if new.pastEnd || old.atEnd && new.height < old.height { DispatchQueue.main.async(execute: toEnd) }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// A card a step's chip opened: from the step's text to where every row ends.
+struct OrcaAgentUnderStep: ViewModifier {
+    func body(content: Content) -> some View {
+        content.padding(.leading, OrcaAgentLook.stepInset).padding(.trailing, OrcaAgentLook.trailing)
+            .padding(.vertical, OrcaAgentLook.halfGap)
     }
 }
 

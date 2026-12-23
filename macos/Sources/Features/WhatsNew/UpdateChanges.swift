@@ -40,10 +40,10 @@ struct UpdateChangeGroup: Equatable {
 /// Expands and collapses the update bubble's change list.
 struct UpdateChangesButton: View {
     let count: Int
-    @Binding var expanded: Bool
+    let expanded: Bool
+    let action: () -> Void
 
     @State private var hovering = false
-    @State private var popped = false
     @State private var keyboardFocus = false
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -53,16 +53,19 @@ struct UpdateChangesButton: View {
     }
 
     var body: some View {
-        Button(action: toggle) {
+        Button(action: trigger) {
             HStack(spacing: 4) {
                 Text(countLabel)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .bold))
                     .rotationEffect(.degrees(expanded ? 180 : 0))
-                    .scaleEffect(popped ? 1.2 : 1)
             }
         }
-        .buttonStyle(UpdateChangesButtonStyle(expanded: expanded, hovering: hovering, focused: focused && keyboardFocus))
+        .buttonStyle(UpdateChangesButtonStyle(
+            expanded: expanded,
+            hovering: hovering,
+            focused: focused && keyboardFocus,
+            reduceMotion: reduceMotion))
         .backport.pointerStyle(.link)
         .onHover { hovering = $0 }
         .focusable()
@@ -71,23 +74,16 @@ struct UpdateChangesButton: View {
             keyboardFocus = now && NSApp.currentEvent?.type == .keyDown
         }
         .modifier(NoDefaultFocusRing())
-        .backport.onKeyPress(.return) { _ in toggle(); return .handled }
-        .backport.onKeyPress(.space) { _ in toggle(); return .handled }
+        .backport.onKeyPress(.return) { _ in trigger(); return .handled }
+        .backport.onKeyPress(.space) { _ in trigger(); return .handled }
         .help(expanded ? "Hide changes" : "Show changes")
         .accessibilityLabel(expanded ? "Hide \(countLabel)" : "Show \(countLabel)")
         .accessibilityAddTraits(expanded ? .isSelected : [])
     }
 
-    private func toggle() {
+    private func trigger() {
         NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
-            expanded.toggle()
-        }
-        guard !reduceMotion else { return }
-        withAnimation(.easeOut(duration: 0.12)) { popped = true }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-            withAnimation(.spring(response: 0.22, dampingFraction: 0.6)) { popped = false }
-        }
+        action()
     }
 }
 
@@ -95,6 +91,7 @@ private struct UpdateChangesButtonStyle: ButtonStyle {
     let expanded: Bool
     let hovering: Bool
     let focused: Bool
+    let reduceMotion: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
@@ -116,8 +113,8 @@ private struct UpdateChangesButtonStyle: ButtonStyle {
                 }
             }
             .contentShape(Capsule())
-            .animation(.easeOut(duration: 0.12), value: hovering)
-            .animation(.easeOut(duration: 0.08), value: pressed)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: pressed)
     }
 }
 
@@ -131,35 +128,115 @@ private struct NoDefaultFocusRing: ViewModifier {
     }
 }
 
-/// The changes in a ready update, grouped by area so a long list stays easy to skim.
-struct UpdateChangesList: View {
+/// The changes drawer below the update bubble's buttons. Keeps one mounted content
+/// tree so its height is known before frame 1 and reveals through one animatable
+/// progress value, moving the bubble's surface, border, shadow, and siblings below together.
+struct UpdateChangesDrawer: View {
+    /// Critically damped (~0.30s, zero visible bounce) so open, close, and mid-flight
+    /// reversals share one continuous curve.
+    static let motion: Animation = .spring(response: 0.30, dampingFraction: 1.0)
+
     let changes: [String]
     let maxHeight: CGFloat
+    let expanded: Bool
+
+    @State private var contentHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var groups: [UpdateChangeGroup] { UpdateChangeGroup.make(changes) }
+    private var targetHeight: CGFloat {
+        contentHeight > 0 ? min(contentHeight, maxHeight) : min(maxHeight, 120)
+    }
+    private var needsScroll: Bool { contentHeight > maxHeight + 1 }
 
     var body: some View {
         let groups = self.groups
         let showHeaders = groups.count > 1 || groups.first?.area != UpdateChangeGroup.otherArea
 
-        ViewThatFits(in: .vertical) {
-            rows(groups, showHeaders: showHeaders)
-            ScrollView(.vertical, showsIndicators: true) {
-                rows(groups, showHeaders: showHeaders)
-            }
-        }
-        .frame(maxHeight: maxHeight)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(LosttyTheme.surface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(LosttyTheme.hairline, lineWidth: 1)
-        )
+        Color.clear
+            .modifier(DrawerReveal(
+                progress: expanded ? 1 : 0,
+                targetHeight: targetHeight,
+                topGap: 10,
+                needsScroll: needsScroll,
+                expanded: expanded,
+                rows: UpdateChangesRows(groups: groups, showHeaders: showHeaders),
+                onMeasure: handleMeasure))
+            .allowsHitTesting(expanded)
+            .accessibilityHidden(!expanded)
     }
 
-    private func rows(_ groups: [UpdateChangeGroup], showHeaders: Bool) -> some View {
+    private func handleMeasure(_ measured: CGFloat) {
+        guard abs(measured - contentHeight) > 0.5 else { return }
+        if contentHeight == 0 || !expanded {
+            contentHeight = measured
+        } else {
+            withAnimation(reduceMotion ? nil : Self.motion) {
+                contentHeight = measured
+            }
+        }
+    }
+}
+
+private struct DrawerReveal<Rows: View>: ViewModifier, Animatable {
+    var progress: CGFloat
+    var targetHeight: CGFloat
+    let topGap: CGFloat
+    let needsScroll: Bool
+    let expanded: Bool
+    let rows: Rows
+    let onMeasure: (CGFloat) -> Void
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(progress, targetHeight) }
+        set {
+            progress = newValue.first
+            targetHeight = newValue.second
+        }
+    }
+
+    func body(content: Content) -> some View {
+        let clamped = max(0, min(1, progress))
+        let gap = topGap * clamped
+        let trayHeight = max(0, targetHeight * clamped)
+        let totalHeight = gap + trayHeight
+        let trayShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let contentOpacity = min(1, clamped * 2.2)
+
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                rows
+                    .id("top")
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onMeasure($0) }
+            }
+            .scrollDisabled(!needsScroll || clamped < 0.98)
+            .scrollIndicators(needsScroll && clamped > 0.98 ? .automatic : .hidden)
+            .onChange(of: expanded) { _, isExpanded in
+                if isExpanded && clamped < 0.05 {
+                    proxy.scrollTo("top", anchor: .top)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: targetHeight, alignment: .top)
+        .opacity(contentOpacity)
+        .frame(height: trayHeight, alignment: .top)
+        .clipped()
+        .background(trayShape.fill(LosttyTheme.surface))
+        .clipShape(trayShape)
+        .overlay(trayShape.strokeBorder(LosttyTheme.hairline, lineWidth: 1))
+        .opacity(min(1, clamped * 4))
+        .padding(.top, gap)
+        .frame(maxWidth: .infinity, minHeight: totalHeight, maxHeight: totalHeight, alignment: .top)
+        .clipped()
+    }
+}
+
+private struct UpdateChangesRows: View {
+    let groups: [UpdateChangeGroup]
+    let showHeaders: Bool
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
                 if index > 0 {

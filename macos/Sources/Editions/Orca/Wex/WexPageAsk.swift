@@ -28,7 +28,7 @@ final class WexPageAsk: ObservableObject {
     func ask(_ question: String) {
         let text = question.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return }
-        let line = "Answer the follow-up on the explainer page \(page.path): \(text)"
+        let line = "Answer the follow-up on the explainer page \(Ghostty.Shell.quote(page.path)): \(text)"
         if let name = send(line) {
             show("Sent to \(name)")
         } else if let name = start(page.deletingLastPathComponent().path, line) {

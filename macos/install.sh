@@ -251,6 +251,20 @@ fi
 echo "Switch with Wex's menu bar → Restart to Update (keeps your terminals)."
 echo "Don't Quit Wex to update: Quit ends every terminal session."
 if [ -n "$WARNING" ]; then echo "$WARNING" >&2; fi
+# Whose work just went in: each branch merged since the build this replaced. The
+# Installer tells its terminal, which then concludes the work (the wex-installer
+# skill → Report back).
+if [ -n "$PREV" ] && git cat-file -e "$PREV^{commit}" 2>/dev/null; then
+  git log --first-parent --merges --format='%H %P %s' "$PREV..HEAD" \
+    | sed -n "s/^\([0-9a-f]*\) [0-9a-f]* \([0-9a-f]*\) Merge branch '\([^']*\)' into .*/\1 \2 \3/p" \
+    | while read -r MERGE TIP FROM; do
+      [ "$FROM" != main ] || continue
+      WHAT=$(git log --no-merges --format=%s "$MERGE^1..$TIP" --not "$PREV" | python3 -I macos/release_helper.py notes)
+      [ -n "$WHAT" ] || continue
+      WHERE=$(git worktree list --porcelain | awk -v b="branch refs/heads/$FROM" '/^worktree /{ w = substr($0, 10) } $0 == b { print w }')
+      printf 'Report back: %s at %s, from %s\n%s\n' "$FROM" "$(git rev-parse --short "$TIP")" "${WHERE:-a terminal that has moved on from that branch}" "$WHAT"
+    done
+fi
 # The terminal that installs is the Installer: its card shows the install
 # queue without anyone naming the job. `wex +job Feature` undoes it.
 JOB_BIN=${WEX_BIN:-${LOSTTY_BIN:-}}

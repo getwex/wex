@@ -35,6 +35,7 @@ extension CanvasController {
         let open = Set(cards.flatMap { $0.surfaceTree.map(\.id) })
         let royals = CanvasArrows.royals(waits.order, parents: SpawnCap.shared.parents, open: open)
         return royals.compactMap { pane, helpers in
+            guard ClaudeRuntime.shared.waits[pane] == .permission || !isMuted(pane: pane) else { return nil }
             var target = arrowTarget(pane)
             target?.helpers = helpers
             return target

@@ -128,3 +128,37 @@ test "lostty tmux snippet: the project is the git root" {
     defer alloc.free(want);
     try std.testing.expect(contains(out, want));
 }
+
+test "lostty tmux snippet: an agent never starts from another app copy's PATH" {
+    const alloc = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realpathAlloc(alloc, ".");
+    defer alloc.free(dir);
+    // Two copies share one cache folder. Each saves its PATH, then opens an agent.
+    const source = try std.mem.concat(alloc, u8, &.{ "copy() {\n", snippet, "\n}\n" });
+    defer alloc.free(source);
+    const script = try std.mem.concat(alloc, u8, &.{
+        source,
+        \\export XDG_CACHE_HOME=$PWD
+        \\for c in real test; do
+        \\  mkdir -p $c; print -r -- "#!/bin/zsh
+        \\print -r -- started=$c" > $c/agent; chmod +x $c/agent
+        \\  ( export PATH=$PWD/$c:$PATH GHOSTTY_RESOURCES_DIR=/Apps/$c.app/ghostty; copy; _lostty_save_path )
+        \\done
+        \\for c in real test new; do
+        \\  ( export GHOSTTY_RESOURCES_DIR=/Apps/$c.app/ghostty WEX_START=agent WEX_START_PROGRAM=agent
+        \\    copy; _lostty_start_early; print -r -- "waits=$_lostty_start" )
+        \\done
+    });
+    defer alloc.free(script);
+    const out = try runZsh(alloc, script, dir, "WEX_TMUX", dir);
+    defer alloc.free(out);
+    const real = std.mem.indexOf(u8, out, "started=real") orelse return error.RealAgentNotStarted;
+    const other = std.mem.indexOf(u8, out, "started=test") orelse return error.TestAgentNotStarted;
+    try std.testing.expect(real < other);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out, "started=real"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out, "started=test"));
+    // A copy that has saved nothing yet leaves the agent for its first prompt.
+    try std.testing.expect(contains(out, "waits=agent"));
+}

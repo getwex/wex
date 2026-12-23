@@ -9,7 +9,8 @@ import AppKit
 /// Commands; points are from the window's top-left, as a 1x screenshot of it:
 ///
 ///     move X Y            the pointer moves there (hover)
-///     click X Y [right]   a click
+///     click X Y [right|shift]   a click
+///     clicks N            the click count of the presses after it: 2 for a double click's second
 ///     down X Y | drag X Y | up X Y
 ///     appdown X Y [shift] | appdrag X Y | appup X Y   the same, as the app takes them from the
 ///                                             mouse: its event monitors see them
@@ -18,6 +19,8 @@ import AppKit
 ///     key SPEC            a key, such as `escape`, `return`, `cmd+k`, `shift+tab`, `a`
 ///     appkey SPEC         the same key through NSApp.sendEvent, so the app's event monitors see it
 ///     type TEXT           each character of TEXT as a key
+///     askey               the window acts as the key window of an active app, still behind the others:
+///                         a click moves SwiftUI's keyboard focus only in one (a button can fail only there)
 ///     areas X Y           lists the tracking areas' owners there (answered as an error line)
 ///     menu [ITEM]         the menu a click opened is held, never shown (TestDoorPopups): this lists
 ///                         its items (as an error line), or presses ITEM; a click or escape closes it
@@ -359,7 +362,7 @@ enum TestDoor {
             let right = args.count > 2 && args[2] == "right"
             // The release waits in the queue for a control that tracks the
             // press in a loop of its own; the press goes straight in.
-            post(right ? .rightMouseUp : .leftMouseUp, at: p, in: at)
+            post(right ? .rightMouseUp : .leftMouseUp, at: p, in: at, flags: args.count > 2 && args[2] == "shift" ? .shift : [])
             press(right ? .rightMouseDown : .leftMouseDown, at: p, in: at)
         case "appclick":
             // A click as the app takes it from the mouse: its event monitors
@@ -395,6 +398,9 @@ enum TestDoor {
             default: []
             }
             swipe(dy, over: ms / 1000, at: p, in: at, flags: flags)
+        case "sideswipe":
+            guard let (p, at) = point(), let dx = number(2), let ms = number(3) else { return "needs X Y DX MS" }
+            swipe(dx, over: ms / 1000, at: p, in: at, sideways: true)
         case "key":
             guard let key = Key(rest) else { return "unknown key" }
             press(key, in: typing ?? window)
@@ -431,6 +437,8 @@ enum TestDoor {
             } catch {
                 return "capture failed: \(error.localizedDescription)"
             }
+        case "askey":
+            actAsKey(window)
         case "responder":
             // What has the keyboard: the view and, for a text box, the view it edits for.
             let responder = window.firstResponder
@@ -440,6 +448,28 @@ enum TestDoor {
             return "unknown command"
         }
         return nil
+    }
+
+    /// The window and the app say they're key and active, as when the owner uses them, while macOS keeps
+    /// them in the back: SwiftUI moves the keyboard on a click only in a key window.
+    private static func actAsKey(_ window: NSWindow) {
+        let number = window.windowNumber
+        for selector in [#selector(getter: NSWindow.isKeyWindow), #selector(getter: NSWindow.isMainWindow)] {
+            guard let method = class_getInstanceMethod(NSWindow.self, selector) else { continue }
+            let yes: @convention(block) (NSWindow) -> Bool = { $0.windowNumber == number }
+            method_setImplementation(method, imp_implementationWithBlock(yes))
+        }
+        if let method = class_getInstanceMethod(NSApplication.self, #selector(getter: NSApplication.isActive)) {
+            let yes: @convention(block) (NSApplication) -> Bool = { _ in true }
+            method_setImplementation(method, imp_implementationWithBlock(yes))
+        }
+        if let method = class_getInstanceMethod(NSApplication.self, #selector(getter: NSApplication.keyWindow)) {
+            let key: @convention(block) (NSApplication) -> NSWindow? = { $0.window(withWindowNumber: number) }
+            method_setImplementation(method, imp_implementationWithBlock(key))
+        }
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        window.becomeKey()
+        window.becomeMain()
     }
 
     private static var eventNumber = 0
@@ -464,10 +494,11 @@ enum TestDoor {
 
     /// Into the app's own queue, so a control that tracks the mouse in a
     /// loop of its own reads the rest from there.
-    private static func post(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow) {
+    private static func post(
+        _ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow, flags: NSEvent.ModifierFlags = []) {
         eventNumber += 1
         guard let event = NSEvent.mouseEvent(
-            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            with: type, location: point, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, eventNumber: eventNumber, clickCount: clicks,
             pressure: type == .leftMouseUp || type == .rightMouseUp || type == .mouseMoved ? 0 : 1) else { return }
         NSApp.postEvent(event, atStart: false)
@@ -517,7 +548,8 @@ enum TestDoor {
     /// A trackpad's swipe, 120 events a second as it sends them: the fingers,
     /// then a momentum that dies away.
     private static func swipe(
-        _ dy: Double, over seconds: Double, at point: NSPoint, in window: NSWindow, flags: CGEventFlags = []) {
+        _ dy: Double, over seconds: Double, at point: NSPoint, in window: NSWindow, flags: CGEventFlags = [],
+        sideways: Bool = false) {
         let count = max(2, Int(seconds * 120))
         // The fingers rest first: "may begin".
         var steps = [(0.0, 0, 128)] + (0..<count).map { i in (dy / Double(count), 0, i == 0 ? 1 : 2) }
@@ -545,7 +577,8 @@ enum TestDoor {
                 carry -= whole
                 DispatchQueue.main.async {
                     guard let cg = CGEvent(
-                        scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(whole), wheel2: 0, wheel3: 0) else { return }
+                        scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                        wheel1: sideways ? 0 : Int32(whole), wheel2: sideways ? Int32(whole) : 0, wheel3: 0) else { return }
                     cg.location = CGPoint(x: screen.x, y: height - screen.y)
                     cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
                     cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase))

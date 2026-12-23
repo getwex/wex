@@ -99,6 +99,31 @@ struct PageSplash: View {
     }
 }
 
+/// In place of a page that can't open: why, and what to do.
+struct PageTrouble: View {
+    let title: String
+    let detail: String
+    let background: Color
+
+    var body: some View {
+        ZStack {
+            background
+            VStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.9))
+                Text(detail)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.white.opacity(0.6))
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 380)
+            }
+            .padding(24)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// A word with a band of light running through it, as Claude Code draws
 /// its working word (the phone's `WorkingLine`): one pass every `sweep`.
 /// Still under Reduce Motion.
