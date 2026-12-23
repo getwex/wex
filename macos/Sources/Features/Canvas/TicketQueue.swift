@@ -15,6 +15,8 @@ enum TicketReport: Equatable {
     case working(feature: String)
     /// The agent ended a feature (`wex +feature done` or `parked`).
     case finished(feature: String)
+    /// Its test copies closed, and their folders wait for the owner's OK (TestCopyCleanup).
+    case cleanup(copies: [String], feature: String)
 
     static let userVar = "LOSTTY_TICKET"
 
@@ -28,6 +30,8 @@ enum TicketReport: Equatable {
         switch (words[0], words.count) {
         case ("working", 2): self = .working(feature: words[1])
         case ("finished", 2): self = .finished(feature: words[1])
+        case ("cleanup", 3):
+            self = .cleanup(copies: words[1].split(separator: "\n").map(String.init), feature: words[2])
         case ("review", 3): self = .review(key: words[1].uppercased(), note: words[2])
         case ("blocked", 3): self = .blocked(key: words[1].uppercased(), reason: words[2])
         case ("add", 3), ("add", 4):
@@ -128,7 +132,7 @@ enum TicketQueue {
         in model: CanvasModel, newKey: (UUID) -> String
     ) -> [CanvasTicket]? {
         switch report {
-        case .working, .finished:
+        case .working, .finished, .cleanup:
             return nil
         case .review(let key, let note):
             return changing(key, in: tickets) { $0.move(to: .review, note: note.isEmpty ? nil : note, by: actor) }

@@ -54,6 +54,22 @@ struct OrcaCaptainTests {
         #expect(!OrcaCaptain.closeAllowed(wait: .finished, working: false, blocked: false, single: false))
     }
 
+    @Test func aSleepingTerminalCanCloseUnlessItAskedSomething() {
+        #expect(OrcaCaptain.closeAllowed(wait: nil, asleep: true, working: false, blocked: false, single: true))
+        #expect(!OrcaCaptain.closeAllowed(wait: .question, asleep: true, working: false, blocked: false, single: true))
+        #expect(!OrcaCaptain.closeAllowed(wait: nil, asleep: true, working: false, blocked: true, single: true))
+    }
+
+    @Test func aCaptainCoversInnerZonesWithNoCaptain() {
+        let top = UUID(), inner = UUID(), deep = UUID(), other = UUID()
+        let parents = [inner: top, deep: inner]
+        #expect(OrcaCaptain.covered(top, parents: parents, captained: [top]) == [top, inner, deep])
+        #expect(OrcaCaptain.covered(top, parents: parents, captained: [top, inner]) == [top])
+        #expect(OrcaCaptain.covered(top, parents: parents, captained: [top, deep]) == [top, inner])
+        #expect(OrcaCaptain.covered(inner, parents: parents, captained: [top, inner]) == [inner, deep])
+        #expect(OrcaCaptain.covered(top, parents: [other: inner, inner: other], captained: [top]) == [top])
+    }
+
     @Test func sameReplyInAnotherTurnDoesNotMoveAnAttachment() {
         let items = [
             OrcaAgentItem(id: 0, kind: .you("Check scrolling")),
@@ -67,13 +83,52 @@ struct OrcaCaptainTests {
         #expect(OrcaCaptain.anchor(in: items, at: 4) == OrcaCaptain.anchor(in: Array(items.suffix(2)), at: 1))
     }
 
-    @Test func jobAndExactTarget() {
+    @Test func captainKeepsItsJobName() {
         #expect(OrcaRowTitles.shown("Captain") == "Captain")
-        let id = UUID(), other = UUID()
-        #expect(OrcaCaptain.sameTarget(id, current: id))
-        #expect(!OrcaCaptain.sameTarget(id, current: other))
-        #expect(!OrcaCaptain.sameTarget(nil, current: nil))
-        #expect(!OrcaCaptain.sameTarget(id, current: nil))
+    }
+
+    @Test func aReceiptFollowsItsLeadsTurn() {
+        func next(_ state: String, asks: Bool = false, end: ClaudeRuntime.TurnEnding? = nil, carriesOn: Bool = false) -> String {
+            OrcaCaptain.followed(state, asks: asks, end: end, carriesOn: carriesOn)
+        }
+        #expect(next("started") == "started")
+        #expect(next("started", asks: true) == "needs you")
+        #expect(next("needs you") == "started")
+        #expect(next("started", end: .finished) == "replied")
+        #expect(next("needs you", end: .finished) == "replied")
+        #expect(next("started", end: .failed) == "failed")
+        #expect(next("started", end: .stopped) == "stopped")
+        #expect(next("started", end: .finished, carriesOn: true) == "started")
+        for state in ["queued", "delivered", "replied", "failed", "none", "Target changed. Not sent."] {
+            #expect(next(state, asks: true) == state)
+            #expect(next(state, end: .finished) == state)
+        }
+    }
+
+    @Test func onlyWhatWentThroughGetsATick() {
+        #expect(OrcaCaptain.succeeded("Approval sent"))
+        #expect(OrcaCaptain.succeeded("Closed: Review"))
+        #expect(!OrcaCaptain.succeeded("A terminal changed. Nothing approved."))
+        #expect(!OrcaCaptain.succeeded("Kept open. Check the terminal."))
+        #expect(!OrcaCaptain.succeeded("Waiting to send"))
+    }
+
+    @Test func aRuleIsSavedOnce() {
+        #expect(OrcaCaptain.adding("Ask first.", to: "") == "- Ask first.\n")
+        #expect(OrcaCaptain.adding("Ask first.", to: "- Test it.") == "- Test it.\n- Ask first.\n")
+        #expect(OrcaCaptain.adding("Ask first.", to: "- Test it.\n- Ask first.\n") == nil)
+        #expect(OrcaCaptain.succeeded("Already saved to this zone"))
+    }
+
+    @Test func aNameIsAButtonOnlyAsAWholeWord() {
+        typealias Words = OrcaCaptainWords
+        #expect(Words.pieces("prompts being sharpened", terminals: ["sharpen"]) == [.words("prompts being sharpened")])
+        #expect(Words.pieces("resharpen, then sharpen.", terminals: ["sharpen"])
+            == [.words("resharpen, then "), .chip("sharpen"), .words(".")])
+        #expect(Words.pieces("\"side menu\" waits", terminals: ["side menu"]) == [.chip("side menu"), .words(" waits")])
+        #expect(Words.pieces("**side menu** and `side menu` wait", terminals: ["side menu"])
+            == [.chip("side menu"), .words(" and "), .chip("side menu"), .words(" wait")])
+        #expect(Words.pieces("**No names** here", terminals: ["side menu"]) == [.words("**No names** here")])
     }
 }
 #endif

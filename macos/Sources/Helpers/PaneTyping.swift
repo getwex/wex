@@ -8,6 +8,8 @@ enum PaneTyping {
         case text(String)
         case enter
         case down
+        /// ⌃U: a shell drops the line typed so far.
+        case clearLine
     }
 
     static func surface(_ pane: UUID) -> Ghostty.SurfaceView? {
@@ -24,6 +26,10 @@ enum PaneTyping {
             case .enter:
                 surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .enter, action: .press, mods: []))
                 surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .enter, action: .release, mods: []))
+            case .clearLine:
+                for action in [Ghostty.Input.Action.press, .release] {
+                    surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .u, action: action, mods: .ctrl, unshiftedCodepoint: 0x75))
+                }
             case .down:
                 surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .arrowDown, action: .press, mods: []))
                 surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .arrowDown, action: .release, mods: []))

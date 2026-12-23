@@ -17,14 +17,36 @@ your list: branch, head commit, what it adds, hand checks.
 ## Install
 
 1. Check that the branch has `main` merged in. If not, ask its terminal to merge `main` first.
-2. Merge each ready branch into your install branch as a merge commit. Resolve a small
+2. Merge each ready branch into your install branch as a merge commit (`git merge --no-ff`:
+   the installer card and the report-back list read them). Resolve a small
    conflict yourself, keeping both sides; tell the terminal what you did. Ask about a big one.
 3. Run `macos/install.sh`; it builds the engine itself (`macos/engine.sh --release`). It's
    done when it prints "Installed", not just when it exits 0.
-4. Tell each terminal its change is installed, and tell the owner in one line: what's in, and
-   to Restart to Update when they want it. Never restart or quit their Wex.
+4. Report back to every terminal (below).
+5. Tell the owner in one line what's in, and to Restart to Update when they want it. Never
+   restart or quit their Wex.
 
 Don't ask the owner whether to install.
+
+## Report back
+
+`install.sh` ends with a `Report back:` line for each branch that just went in, with its
+changes. The install isn't finished until each one's terminal has its message, so it can pick
+the work up and conclude it. Compare the lines with your list too: a change you cherry-picked
+or wrote for a terminal has no line.
+
+Send one message per terminal, to the address its hand-off came from, or the terminal in that
+worktree if that's gone (ListAgents). Say, in this order:
+
+- "<what> is installed (<branch> at <commit>)." Keep the words "is installed": they make Wex
+  remind that terminal to end its feature.
+- Anything you changed on the way in, such as a conflict you resolved.
+- What the owner still has to check by hand after Restart to Update.
+- "Please conclude it: settle what's left, tell the owner, then run `wex +feature done`."
+- "Checked: <what you saw>".
+
+An install that fails is reported too: what failed, and whether it's theirs to fix. If a
+terminal is closed, tell the owner its change is in and that nobody is left to conclude it.
 
 ## Merge into main, only when the owner says
 

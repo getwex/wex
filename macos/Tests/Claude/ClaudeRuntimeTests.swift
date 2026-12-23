@@ -54,6 +54,27 @@ struct ClaudeRuntimeTests {
         #expect(runtime.actions[pane] == nil)
     }
 
+    @Test func aTurnsEndOutlivesALateHook() {
+        let runtime = makeRuntime()
+        func say(_ text: String) { runtime.userVarChanged(pane, name: "LOSTTY_CLAUDE", value: text) }
+        say(payload("busy"))
+        #expect(runtime.lastEnds[pane] == nil)
+        say(#"{"v":1,"state":"idle","wait":"question"}"#)
+        #expect(runtime.lastEnds[pane] == nil)
+        say(action("Reading Foo.swift"))
+        say(payload("idle"))
+        say(payload("resumed"))
+        #expect(runtime.waits[pane] == nil)
+        #expect(runtime.lastEnds[pane] == .finished)
+        say(payload("busy"))
+        #expect(runtime.lastEnds[pane] == nil)
+        say(#"{"v":1,"state":"idle","wait":"failed"}"#)
+        #expect(runtime.lastEnds[pane] == .failed)
+        say(payload("busy"))
+        runtime.workingLineGone(pane)
+        #expect(runtime.lastEnds[pane] == .stopped)
+    }
+
     @Test func aMessageKeptInsideTheZoneIsReportedAndStillAnAction() {
         let runtime = makeRuntime()
         var kept: [(UUID, String)] = []

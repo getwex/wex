@@ -196,11 +196,82 @@ struct WexDesignNotesTests {
         #expect(sent.first?.hasPrefix("Build the UI design \(html.path): ") == true)
         #expect(sent.first?.contains("id astra") == true)
 
+        #expect(notes.building == "astra")
+        notes.cancelBuild()
+        #expect(sent.count == 2)
+        #expect(sent.last?.hasPrefix("Cancel the build of the UI design \(html.path), draft astra: ") == true)
+        #expect(notes.building == nil)
+        notes.cancelBuild()
+        #expect(sent.count == 2)
+        notes.build()
+        notes.dismissSaid()
+        #expect(notes.building == nil)
+        sent.removeLast(2)
+
         for id in ["", "a\nrm x", "a; ls", "$(ls)", String(repeating: "a", count: 81)] {
             notes.evaluate = { _, then in then(id) }
             notes.build()
         }
         #expect(sent.count == 1)
+
+        notes.unapprove()
+        #expect(!notes.approved)
+        #expect(!WexDesignNotes(page: html).canBuild)
+        notes.build()
+        #expect(sent.count == 1)
+        notes.approve()
+        #expect(WexDesignNotes(page: html).canBuild)
+    }
+
+    @MainActor @Test func aStateMarkedGoodIsKeptAndNamedToTheAgent() throws {
+        let html = try page("good.html")
+        let notes = WexDesignNotes(page: html)
+        let id = "7c95e8429bb0dc2a41b0"
+        notes.saveGood(Data(#"{"id":"\#(id)","html":"<p>as it was</p>"}"#.utf8))
+        notes.saveGood(Data(#"{"id":"\#(id)","html":"<p>later</p>"}"#.utf8))
+        notes.saveGood(Data(#"{"id":"../../7c95e8429bb0dc2a41","html":"x"}"#.utf8))
+        let kept = WexDesignNotes.GoodDoc.file(id, for: html)
+        #expect(kept.path.hasSuffix("/good.good/\(id).html"))
+        #expect(try String(contentsOf: kept, encoding: .utf8) == "<p>as it was</p>")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: kept.deletingLastPathComponent().path).count == 1)
+
+        let saved = #"{"copies":[],"names":{},"good":{"astra":{"filled":"\#(id)","a; ls":"\#(id)","empty":"../x"}}}"#
+        notes.saveDrafts(Data(saved.utf8))
+        #expect(notes.made.good == ["astra": ["filled": id, "a; ls": id]])
+        let line = "The owner marked these states as looking good: filled in draft astra."
+        #expect(WexDesignNotes.message(page: html, notes: [], file: nil, showing: "astra").contains(line))
+
+        var sent = ""
+        notes.send = { text, _, _ in sent = text; return true }
+        notes.save(.init(x: 1, y: 2, w: 30, h: 40, text: "Bigger", keep: false))
+        notes.tweak()
+        #expect(sent.contains(line))
+
+        notes.sendToMaker = { sent = $0; return "it" }
+        notes.evaluate = { _, then in then("astra") }
+        notes.approve()
+        notes.build()
+        #expect(sent.contains("filled from \(kept.path)."))
+        #expect(!sent.contains("; ls"))
+    }
+
+    /// A page may fill its folder of copies only so far.
+    @MainActor @Test func aPageKeepsOnlySoManyCopies() throws {
+        let html = try page("many.html")
+        let notes = WexDesignNotes(page: html)
+        let ids = (0..<(WexDesignNotes.GoodDoc.countLimit + 1)).map { String(format: "%020x", $0) }
+        for id in ids { notes.saveGood(Data(#"{"id":"\#(id)","html":"x"}"#.utf8)) }
+        let folder = WexDesignNotes.GoodDoc.file(ids[0], for: html).deletingLastPathComponent()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == WexDesignNotes.GoodDoc.countLimit)
+    }
+
+    /// A Build might be typed into a shell: a file's name in it must stay a name.
+    @MainActor @Test func pathsInTypedMessagesAreQuoted() throws {
+        let odd = folder.appendingPathComponent("a$(touch x);b.html")
+        let build = WexDesignNotes.buildMessage(page: odd, draft: "astra", good: ["filled": "7c95e8429bb0dc2a41b0"])
+        let cancel = WexDesignNotes.cancelMessage(page: odd, draft: "astra")
+        for text in [build, cancel] { #expect(text.contains("'" + odd.path + "'")) }
+        #expect(build.contains("'" + WexDesignNotes.GoodDoc.file("7c95e8429bb0dc2a41b0", for: odd).path + "'"))
     }
 
     @MainActor @Test func warpedNoteSaysWhereItCameFrom() {
@@ -245,6 +316,18 @@ struct WexDesignNotesTests {
         #expect(!shows("A Gemini Proposed · Working · R4 › Gemini r4 · Prompt"))
         #expect(!shows("A Gemini Proposed · Working · R5"))
         #expect(!shows("B Codex Proposed · Working · R5 › Codex r5 · Prompt"))
+    }
+
+    @MainActor @Test func aNoteRemembersWhereTheDesignWas() throws {
+        let html = try page("follow.html")
+        let old = #"[{"id":"\#(UUID().uuidString)","x":1,"y":2,"w":30,"h":40,"text":"Old","keep":true}]"#
+        try Data(old.utf8).write(to: WexDesignNotes.file(for: html))
+        let notes = WexDesignNotes(page: html)
+        #expect(notes.notes.map(\.text) == ["Old"])
+        #expect(notes.notes.first?.at == nil)
+        notes.save(.init(x: 5, y: 6, w: 30, h: 40, at: [100, 200, 480], text: "New", keep: true))
+        #expect(WexDesignNotes(page: html).notes.last?.at == [100, 200, 480])
+        #expect(notes.script.contains(#""at":[100,200,480]"#))
     }
 
     @MainActor @Test func compareImagesDetectsSameNoiseResizeAndChange() throws {

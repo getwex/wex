@@ -227,6 +227,8 @@ struct NewWindowAgentCard: View {
             }
             .frame(width: Self.jobWidths[index], height: 32)
         })
+        .disabled(!NewWindowPrompt.takes(job, NewWindowPrompt.choices[prompt.clickedAgent]))
+        .opacity(NewWindowPrompt.takes(job, NewWindowPrompt.choices[prompt.clickedAgent]) ? 1 : 0.4)
         .accessibilityLabel("\(job) job, key \(index)")
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }

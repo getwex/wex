@@ -28,6 +28,14 @@ final class CanvasScrollView: NSScrollView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// AppKit insets a scroll view under the title bar and answers for that strip itself: a zone's
+    /// gear there still takes its clicks.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard hit === self else { return hit }
+        return document.hitTest(contentView.convert(point, from: superview)) as? CanvasZoneGear ?? hit
+    }
+
     /// The pane the scroll under way scrolls, or nil while it pans the
     /// canvas. Decided where the scroll starts, so a pane the canvas pans
     /// under the pointer doesn't take it over, nor does its momentum change.

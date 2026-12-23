@@ -162,16 +162,15 @@ struct OrcaAgentStart: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             OrcaAgentSpark().frame(width: 31, height: 31)
-            Text("What should we work on?").font(.system(size: 21, weight: .semibold)).foregroundStyle(OrcaAgentLook.text)
-                .padding(.top, 10).padding(.bottom, 6)
+            Text("What should we work on?").font(.system(size: 20, weight: .semibold)).foregroundStyle(OrcaAgentLook.text)
+                .padding(.top, OrcaAgentLook.gap).padding(.bottom, OrcaAgentLook.halfGap)
             if let folder {
-                HStack(spacing: 7) {
-                    Image(systemName: "folder").font(.system(size: 12))
+                HStack(spacing: 10) {
+                    Image(systemName: "folder").font(.system(size: 12)).frame(width: OrcaAgentLook.iconColumn)
                     Text(folder).font(OrcaAgentLook.mono)
                 }
                 .foregroundStyle(OrcaAgentLook.faint)
-                .frame(height: 18)
-                .padding(.top, 2)
+                .frame(height: OrcaAgentLook.line)
             }
             VStack(spacing: 0) {
                 ForEach(Array(Self.starters.enumerated()), id: \.offset) { index, starter in
@@ -179,10 +178,10 @@ struct OrcaAgentStart: View {
                     Starter(icon: starter.icon, text: starter.text) { model.send(starter.text) }
                 }
             }
-            .padding(.top, 17)
+            .padding(.top, 18)
         }
-        .frame(maxWidth: 392, alignment: .leading)
-        .padding(.horizontal, 8)
+        .frame(maxWidth: 432, alignment: .leading)
+        .padding(.horizontal, OrcaAgentLook.textInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -194,15 +193,15 @@ struct OrcaAgentStart: View {
 
         var body: some View {
             Button(action: act) {
-                HStack(spacing: 11) {
-                    Image(systemName: icon).font(.system(size: 12)).foregroundStyle(OrcaAgentLook.faint).frame(width: 15)
-                    Text(text).font(.system(size: 12.5, design: .monospaced)).foregroundStyle(OrcaAgentLook.text)
+                HStack(spacing: 10) {
+                    Image(systemName: icon).font(.system(size: 12)).foregroundStyle(OrcaAgentLook.faint).frame(width: OrcaAgentLook.iconColumn)
+                    Text(text).font(OrcaAgentLook.mono).foregroundStyle(OrcaAgentLook.text)
                     Spacer(minLength: 8)
                     Image(systemName: "return").font(.system(size: 12))
                         .foregroundStyle(hovered ? OrcaAgentLook.orange : OrcaAgentLook.faint)
                         .offset(x: hovered ? 1 : 0, y: hovered ? -1 : 0)
                 }
-                .padding(.horizontal, 4).padding(.vertical, 9)
+                .padding(.trailing, OrcaAgentLook.halfGap).frame(height: 42)
                 .contentShape(Rectangle())
             }
             .buttonStyle(OrcaAgentHoverStyle())
@@ -297,7 +296,7 @@ struct OrcaAgentModeTag: View {
 
     var body: some View {
         Button(action: act) {
-            Text(Self.words(mode)).font(.system(size: 11, design: .monospaced))
+            Text(Self.words(mode)).font(OrcaAgentLook.small)
                 .foregroundStyle(mode == .bypass ? OrcaAgentLook.red : hovered ? OrcaAgentLook.text : OrcaAgentLook.muted)
                 .padding(.horizontal, 7).frame(height: 20)
                 .background(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner).fill(hovered ? OrcaAgentLook.hover : .clear))

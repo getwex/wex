@@ -11,6 +11,25 @@ enum OrcaAgentAskKind: Equatable {
     case plan(OrcaAgentItem)
     case menu
 
+    /// Whether words can answer it: your own answer, what a plan should change, or a note on an edit or a
+    /// command, as the card's own box takes them.
+    var takesWords: Bool {
+        switch self {
+        case .question, .plan, .edit: true
+        case .command(let item): item?.tool == "Bash"
+        case .menu: false
+        }
+    }
+
+    /// What the message box says while it answers this.
+    var wordsPrompt: String {
+        switch self {
+        case .plan: "Or say what should change, then Return"
+        case .edit, .command: "Or add a note for Claude, then Return"
+        default: "Or type your own answer, then Return"
+        }
+    }
+
     @MainActor
     static func of(_ model: OrcaAgentFeed) -> OrcaAgentAskKind? {
         if model.waitOver { return nil }
@@ -138,6 +157,15 @@ struct OrcaAgentDock: View {
             focus = .card
             DispatchQueue.main.async { if focus == nil { focus = .card } }
         }
+        // Words sent from the message box answer the card, as its own box's would.
+        .onChange(of: model.typedAnswer) { _, words in
+            guard let words else { return }
+            model.typedAnswer = nil
+            guard onQuestion else { return }
+            box = words
+            selected = boxRow(rows)
+            submitBox()
+        }
         .onChange(of: model.focusTick) { _, _ in
             focus = nil
             DispatchQueue.main.async { focus = boxOpen ? .box : .card }
@@ -209,7 +237,6 @@ struct OrcaAgentDock: View {
     private func meta(_ words: String) -> some View {
         Text(words).font(OrcaAgentLook.small).monospacedDigit().foregroundStyle(OrcaAgentLook.faint).lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.trailing, 4)
     }
 
     private func editMeta(_ item: OrcaAgentItem) -> some View {
@@ -224,7 +251,6 @@ struct OrcaAgentDock: View {
             }
         }
         .font(OrcaAgentLook.small).monospacedDigit().foregroundStyle(OrcaAgentLook.faint).lineLimit(1)
-        .padding(.trailing, 4)
     }
 
     static func chip(_ tool: String?) -> String {
@@ -248,22 +274,21 @@ struct OrcaAgentDock: View {
         case .command(let item?) where item.command != nil:
             Text(item.command ?? "").font(OrcaAgentLook.mono).foregroundStyle(OrcaAgentLook.text)
                 .lineLimit(1).truncationMode(.tail).textSelection(.enabled)
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner).fill(OrcaAgentLook.well))
-                .overlay(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner).strokeBorder(OrcaAgentLook.rule))
-                .padding(.leading, 34).padding(.trailing, 8).padding(.bottom, 6)
+                .padding(.horizontal, OrcaAgentLook.gap)
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner).fill(OrcaAgentLook.shell))
+                .modifier(OrcaAgentAskWell())
                 .help(item.command ?? "")
         case .edit(let item):
             if let diff = item.diff, diff.hasChanges {
-                OrcaAgentDiffWell(diff: diff).padding(.leading, 34).padding(.trailing, 8).padding(.bottom, 6)
+                OrcaAgentDiffWell(diff: diff).modifier(OrcaAgentAskWell())
             }
         default:
             EmptyView()
         }
         if rows.isEmpty {
             Text("Reading Claude's menu…").font(OrcaAgentLook.mono).foregroundStyle(OrcaAgentLook.faint)
-                .padding(.leading, 34).padding(.bottom, 6)
+                .frame(height: OrcaAgentLook.row).padding(.leading, OrcaAgentLook.textInset)
         }
     }
 
@@ -294,17 +319,24 @@ struct OrcaAgentDock: View {
                 return OrcaAgentAskRow(number: option.number, label: choice.label, hint: choice.hint, action: note ? .note(option) : .pick(option))
             }
         case .command, .edit:
-            return model.options.map { option in
-                let choice = OrcaAgentScreen.choice(option)
-                let deny = option.label.lowercased().hasPrefix("no")
-                return OrcaAgentAskRow(number: option.number, label: choice.label, hint: choice.hint, action: deny ? .deny(option) : .pick(option))
-            }
+            return approvals
+        // The edit it's for can't be told apart (Claude has two open), but its choices are the same.
+        case .menu where model.screenAsk != nil && model.screenAsk != .plan:
+            return approvals
         case .menu:
             return model.options.map { option in
                 let label = option.label.lowercased()
                 let typed = label.hasPrefix("type something") || label.hasPrefix("chat about this") || label == "other"
                 return OrcaAgentAskRow(number: option.number, label: option.label, hint: option.more, action: typed ? .terminal : .pick(option))
             }
+        }
+    }
+
+    private var approvals: [OrcaAgentAskRow] {
+        model.options.map { option in
+            let choice = OrcaAgentScreen.choice(option)
+            let deny = option.label.lowercased().hasPrefix("no")
+            return OrcaAgentAskRow(number: option.number, label: choice.label, hint: choice.hint, action: deny ? .deny(option) : .pick(option))
         }
     }
 
@@ -325,7 +357,7 @@ struct OrcaAgentDock: View {
                                    answer: answers[index].map { Self.words($0, in: question) }) { go(to: index) }
             }
         }
-        .padding(.bottom, 5)
+        .padding(.bottom, OrcaAgentLook.halfGap)
     }
 
     static func words(_ answer: OrcaAgentAnswer, in question: OrcaAgentAsk.Question) -> String {
@@ -343,21 +375,23 @@ struct OrcaAgentDock: View {
         case .edit, .command: "Note for Claude, then Return"
         default: "Your answer, then Return"
         }
-        return TextField("", text: $box, prompt: Text(placeholder).foregroundStyle(OrcaAgentLook.faint))
+        return TextField("", text: $box, prompt: nil)
             .textFieldStyle(.plain)
             .font(OrcaAgentLook.mono).foregroundStyle(OrcaAgentLook.text)
+            .modifier(OrcaAgentHint(words: placeholder, shows: box.isEmpty))
+            .accessibilityLabel(placeholder)
             .focused($focus, equals: .box)
             .onSubmit(submitBox)
             .onExitCommand {
                 boxOpen = false
                 focus = .card
             }
-            .padding(.horizontal, 8).padding(.vertical, 2)
-            .background(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner).fill(OrcaAgentLook.well))
+            .padding(.horizontal, 9).frame(height: OrcaAgentLook.row)
+            .background(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner).fill(OrcaAgentLook.shell))
             .overlay(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner)
-                .strokeBorder(focus == .box ? OrcaAgentLook.amber : OrcaAgentLook.rule))
+                .strokeBorder(focus == .box ? OrcaAgentLook.amber : .clear))
             .animation(.easeOut(duration: 0.15), value: focus == .box)
-            .padding(.leading, 34).padding(.top, 3).padding(.bottom, 2)
+            .padding(.leading, OrcaAgentLook.textInset).padding(.trailing, OrcaAgentLook.trailing).padding(.vertical, 3)
             .transition(.opacity)
     }
 
@@ -406,6 +440,14 @@ struct OrcaAgentDock: View {
             }
             return true
         }
+        if case .text(let words) = key {
+            // Typing starts your own answer, as it does in Claude's menu.
+            guard kind.takesWords, onQuestion else { return false }
+            selected = boxRow(rows)
+            box += words
+            openBox()
+            return true
+        }
         let count = rows.count
         switch key {
         case .up, .down:
@@ -431,9 +473,13 @@ struct OrcaAgentDock: View {
             guard let index = rows.firstIndex(where: { $0.number == number }) else { return false }
             selected = index
             choose(index)
+        case .text: return false
         }
         return true
     }
+
+    /// Not on the review of a few questions' answers, which takes no words.
+    private var onQuestion: Bool { tab < max(questions.count, 1) }
 
     private func choose(_ index: Int) {
         let rows = rows
@@ -488,7 +534,14 @@ struct OrcaAgentDock: View {
 
     private func openBox() {
         withAnimation(.easeOut(duration: 0.15)) { boxOpen = true }
-        DispatchQueue.main.async { focus = .box }
+        DispatchQueue.main.async {
+            focus = .box
+            // A field that takes the keyboard selects its text: the cursor goes after it, so typing goes on.
+            DispatchQueue.main.async {
+                let field = NSApp.windows.lazy.compactMap { $0.firstResponder as? NSTextView }.first { $0.string == box }
+                field?.setSelectedRange(NSRange(location: (box as NSString).length, length: 0))
+            }
+        }
     }
 
     private func submitBox() {
@@ -506,7 +559,16 @@ struct OrcaAgentDock: View {
     }
 }
 
-/// The card's frame: the band, the ask, its content, and the key footer with Type in terminal.
+/// What an ask is about (a command, an edit's lines): in the text column, clear of the options under it.
+struct OrcaAgentAskWell: ViewModifier {
+    func body(content: Content) -> some View {
+        content.padding(.leading, OrcaAgentLook.textInset).padding(.trailing, OrcaAgentLook.trailing)
+            .padding(.top, 3).padding(.bottom, 9)
+    }
+}
+
+/// The card's frame, the one warm edge in the view: the band, the ask, its content, and the key footer with
+/// Type in terminal.
 struct OrcaAgentDockCard<Band: View, Content: View>: View {
     let band: Band
     let question: String
@@ -523,24 +585,23 @@ struct OrcaAgentDockCard<Band: View, Content: View>: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: OrcaAgentLook.cardCorner, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: OrcaAgentLook.cardCorner)
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 2) { band }
-                .frame(height: 22)
-                .padding(.horizontal, 6).padding(.vertical, 4)
+            HStack(spacing: 0) { band }
+                .padding(.top, 4).frame(height: 36)
+                .padding(.leading, OrcaAgentLook.halfGap).padding(.trailing, OrcaAgentLook.trailing)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(OrcaAgentLook.raised)
-                .overlay(alignment: .bottom) { Rectangle().fill(OrcaAgentLook.rule).frame(height: 1) }
             VStack(alignment: .leading, spacing: 0) {
-                Text(question).font(OrcaAgentLook.monoBold).foregroundStyle(OrcaAgentLook.text)
-                    .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-                    .padding(.horizontal, 8).padding(.bottom, 4)
+                Text(question).orcaAgentLines(OrcaAgentLook.monoBold).foregroundStyle(OrcaAgentLook.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, OrcaAgentLook.textInset).padding(.trailing, OrcaAgentLook.trailing)
+                    .padding(.top, 3).padding(.bottom, 8)
                 content
             }
-            .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 4)
-            HStack(spacing: 12) {
+            .padding(.top, 2).padding(.bottom, 8)
+            HStack(spacing: 18) {
                 ForEach(Array(keys.enumerated()), id: \.offset) { _, key in
-                    HStack(spacing: 4) {
+                    HStack(spacing: 7) {
                         Text(key.0).foregroundStyle(OrcaAgentLook.muted)
                         Text(key.1)
                     }
@@ -549,12 +610,17 @@ struct OrcaAgentDockCard<Band: View, Content: View>: View {
                 OrcaAgentTerminalLink(action: terminal)
             }
             .font(OrcaAgentLook.small).foregroundStyle(OrcaAgentLook.faint)
-            .padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 8)
+            .lineLimit(1)
+            .padding(.leading, OrcaAgentLook.textInset).padding(.trailing, OrcaAgentLook.trailing)
+            .frame(height: OrcaAgentLook.bar)
+            .overlay(alignment: .top) { Rectangle().fill(OrcaAgentLook.line1).frame(height: 1).padding(.horizontal, 1) }
         }
         .font(OrcaAgentLook.mono)
-        .background(Color(losttyHex: 0x19161E))
+        // Its edge has a point of its own, as in the mockup.
+        .padding(.vertical, 1)
+        .background(OrcaAgentLook.panel)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(OrcaAgentLook.ruleStrong))
+        .overlay(shape.strokeBorder(OrcaAgentLook.amber.opacity(0.34)))
     }
 }
 
@@ -593,16 +659,16 @@ struct OrcaAgentDockTab: View {
         HStack(spacing: 6) {
             if state == .done || (state == .on && answered) {
                 Image(systemName: "checkmark").font(.system(size: 8.5, weight: .bold)).foregroundStyle(OrcaAgentLook.green)
-                    .frame(width: 11, height: 11)
+                    .frame(width: 8, height: 8)
                     .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
             } else if mark {
                 RoundedRectangle(cornerRadius: 2).strokeBorder(lineWidth: 1).frame(width: 8, height: 8).opacity(0.7)
             }
             Text(label).lineLimit(1)
         }
-        .font(.system(size: 11.5, design: .monospaced))
+        .font(OrcaAgentLook.small)
         .foregroundStyle(ink)
-        .padding(.horizontal, 9)
+        .padding(.leading, mark ? 4 : 7).padding(.trailing, 7)
         .frame(height: 22)
         .background(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner, style: .continuous).fill(fill))
         .contentShape(Rectangle())
@@ -637,7 +703,7 @@ struct OrcaAgentDockTab: View {
 }
 
 /// One option: the ❯ pointer, its number and words, a ✓ once picked, its hint on the right; warm while
-/// selected or under the pointer.
+/// selected, on a tile that floats inside the card.
 struct OrcaAgentAskOption: View {
     let row: OrcaAgentAskRow
     let selected: Bool
@@ -647,12 +713,13 @@ struct OrcaAgentAskOption: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("❯").fontWeight(.medium).foregroundStyle(OrcaAgentLook.amber).frame(width: 8).opacity(selected ? 1 : 0)
+            HStack(alignment: .firstTextBaseline, spacing: OrcaAgentLook.iconGap) {
+                Text("❯").fontWeight(.medium).foregroundStyle(OrcaAgentLook.amber)
+                    .frame(width: 12).opacity(selected ? 1 : 0)
                 Text("\(row.number)").foregroundStyle(selected ? OrcaAgentLook.amber : OrcaAgentLook.faint)
-                    .frame(width: 14, alignment: .trailing)
+                    .padding(.trailing, OrcaAgentLook.iconGap)
                 HStack(spacing: 0) {
-                    Text(row.label).foregroundStyle(selected ? OrcaAgentLook.amber : OrcaAgentLook.text)
+                    Text(row.label).foregroundStyle(selected ? OrcaAgentLook.amber : OrcaAgentLook.body)
                     if row.picked {
                         Text("  ✓").foregroundStyle(OrcaAgentLook.green)
                             .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
@@ -662,22 +729,23 @@ struct OrcaAgentAskOption: View {
                 .layoutPriority(1)
                 Spacer(minLength: 0)
                 if let hint = row.hint {
-                    Text(hint).font(.system(size: 11, design: .monospaced)).foregroundStyle(OrcaAgentLook.faint)
+                    Text(hint).font(OrcaAgentLook.small).foregroundStyle(OrcaAgentLook.faint)
                         .lineLimit(1).truncationMode(.tail)
-                        .padding(.leading, 14)
+                        .padding(.leading, OrcaAgentLook.gap)
                 }
             }
             .font(OrcaAgentLook.mono)
-            .padding(.leading, 4).padding(.trailing, 8).padding(.vertical, 3)
-            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner, style: .continuous)
-                .fill(selected ? OrcaAgentLook.amber.opacity(0.10) : hovered ? OrcaAgentLook.hover : Color.clear))
+            .padding(.trailing, OrcaAgentLook.halfGap)
+            .frame(maxWidth: .infinity, minHeight: OrcaAgentLook.option, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner)
+                .fill(selected ? OrcaAgentLook.amber.opacity(0.13) : hovered ? OrcaAgentLook.band : Color.clear))
             .contentShape(Rectangle())
             .opacity(row.off ? 0.45 : 1)
             .animation(.easeOut(duration: 0.12), value: selected)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: row.picked)
         }
         .buttonStyle(OrcaAgentOptionPress(still: reduceMotion))
+        .padding(.horizontal, OrcaAgentLook.halfGap)
         .backport.pointerStyle(.link)
         .accessibilityLabel(row.label + (row.picked ? ", picked" : ""))
         .accessibilityHint(row.hint ?? "")
@@ -689,7 +757,7 @@ private struct OrcaAgentOptionPress: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner)
                 .fill(OrcaAgentLook.amber.opacity(configuration.isPressed ? 0.08 : 0)))
             .scaleEffect(configuration.isPressed && !still ? 0.995 : 1)
             .onChange(of: configuration.isPressed) { _, pressed in
@@ -704,25 +772,24 @@ struct OrcaAgentReviewRow: View {
     let question: String
     let answer: String?
     let action: () -> Void
-    @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Text(chip).font(OrcaAgentLook.small).foregroundStyle(OrcaAgentLook.amber)
-                    .padding(.horizontal, 6).frame(height: 15)
+                    .padding(.horizontal, OrcaAgentLook.halfGap).frame(height: OrcaAgentLook.line)
                     .background(RoundedRectangle(cornerRadius: OrcaAgentLook.tagCorner).fill(OrcaAgentLook.amber.opacity(0.12)))
                 Text(question).foregroundStyle(OrcaAgentLook.muted).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 8)
                 Text(answer ?? "not answered").foregroundStyle(answer == nil ? OrcaAgentLook.amber : OrcaAgentLook.text).lineLimit(1)
             }
             .font(OrcaAgentLook.mono)
-            .padding(.leading, 26).padding(.trailing, 6).padding(.vertical, 2)
-            .background(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner).fill(hovered ? OrcaAgentLook.hover : .clear))
+            .padding(.leading, OrcaAgentLook.textInset - OrcaAgentLook.halfGap).padding(.trailing, OrcaAgentLook.halfGap)
+            .frame(height: OrcaAgentLook.option)
             .contentShape(Rectangle())
         }
         .buttonStyle(OrcaAgentHoverStyle())
-        .onHover { hovered = $0 }
+        .padding(.horizontal, OrcaAgentLook.halfGap)
         .accessibilityLabel("\(question): \(answer ?? "not answered"). Change it")
     }
 }
@@ -735,12 +802,14 @@ struct OrcaAgentTerminalLink: View {
     var body: some View {
         Button(action: act) {
             Text("Type in terminal").foregroundStyle(hovered ? OrcaAgentLook.text : OrcaAgentLook.faint)
-                .padding(.horizontal, 5).padding(.vertical, 1)
+                .padding(.horizontal, OrcaAgentLook.halfGap).padding(.vertical, 1)
                 .contentShape(Rectangle())
         }
         .buttonStyle(OrcaAgentHoverStyle())
         .onHover { hovered = $0 }
         .modifier(WexKeyFocus(radius: OrcaAgentLook.controlCorner, action: act))
+        // Its words, not its hover tile, end on the footer's edge.
+        .padding(.trailing, -OrcaAgentLook.halfGap)
         .help("Answer in the terminal")
         .accessibilityLabel("Type in terminal")
     }
@@ -751,7 +820,7 @@ struct OrcaAgentTerminalLink: View {
     }
 }
 
-/// An edit's lines in a well, green added and red removed, scrolling past 112 points.
+/// An edit's lines in a well, green added and red removed, scrolling past four.
 struct OrcaAgentDiffWell: View {
     let diff: OrcaAgentDiff
 
@@ -766,36 +835,36 @@ struct OrcaAgentDiffWell: View {
                         Text(line.text.isEmpty ? " " : line.text).fixedSize(horizontal: false, vertical: true)
                             .foregroundStyle(Color(losttyHex: line.isAdded ? 0xC7F3DE : 0xF5C8CE))
                     }
-                    .font(.system(size: 11, design: .monospaced))
-                    .padding(.horizontal, 10).padding(.vertical, 1)
-                    .frame(maxWidth: .infinity, minHeight: 17, alignment: .leading)
+                    .orcaAgentLines()
+                    .padding(.horizontal, OrcaAgentLook.gap)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .background((line.isAdded ? OrcaAgentLook.green : OrcaAgentLook.red).opacity(0.11))
                 }
                 if let more = diff.more {
-                    Text(more).font(.system(size: 11, design: .monospaced)).foregroundStyle(OrcaAgentLook.faint)
-                        .padding(.horizontal, 10).padding(.top, 3)
+                    Text(more).font(OrcaAgentLook.small).foregroundStyle(OrcaAgentLook.faint)
+                        .padding(.horizontal, OrcaAgentLook.gap).padding(.top, 3)
                 }
             }
-            .padding(.vertical, 5)
+            .padding(.vertical, 4)
         }
-        .frame(maxHeight: 112)
+        .frame(maxHeight: 84)
         .fixedSize(horizontal: false, vertical: true)
-        .background(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner).fill(OrcaAgentLook.well))
+        .background(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner).fill(OrcaAgentLook.shell))
         .clipShape(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner))
-        .overlay(RoundedRectangle(cornerRadius: OrcaAgentLook.controlCorner).strokeBorder(OrcaAgentLook.rule))
     }
 }
 
 /// The card's keys while it has the keyboard: arrows, Return, Esc, Tab, and a digit for an option.
 struct OrcaAgentDockKeys: ViewModifier {
-    enum Key: Equatable { case up, down, left, right, enter, escape, tab, digit(Int) }
+    enum Key: Equatable { case up, down, left, right, enter, escape, tab, digit(Int), text(String) }
 
     let press: (Key) -> Bool
 
     func body(content: Content) -> some View {
         if #available(macOS 14, *) {
             content.onKeyPress(phases: .down) { event in
-                guard event.modifiers.isEmpty || event.modifiers == .numericPad else { return .ignored }
+                let plain = event.modifiers.isEmpty || event.modifiers == .numericPad
+                guard plain || event.modifiers == .shift else { return .ignored }
                 let key: Key? = switch event.key {
                 case .upArrow: .up
                 case .downArrow: .down
@@ -804,7 +873,7 @@ struct OrcaAgentDockKeys: ViewModifier {
                 case .return: .enter
                 case .escape: .escape
                 case .tab: .tab
-                default: Int(event.characters).flatMap { (1...9).contains($0) ? .digit($0) : nil }
+                default: Self.typed(event.characters, plain: plain)
                 }
                 guard let key else { return .ignored }
                 return press(key) ? .handled : .ignored
@@ -812,6 +881,13 @@ struct OrcaAgentDockKeys: ViewModifier {
         } else {
             content
         }
+    }
+
+    /// A digit picks an option; other letters and signs are words. A space or a key with no character is neither.
+    private static func typed(_ characters: String, plain: Bool) -> Key? {
+        if plain, let digit = Int(characters), (1...9).contains(digit) { return .digit(digit) }
+        let printable = characters.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) && !(0xF700...0xF8FF).contains($0.value) }
+        return !characters.isEmpty && characters != " " && printable ? .text(characters) : nil
     }
 }
 
@@ -834,50 +910,38 @@ struct OrcaAgentPlan {
     }
 }
 
-/// The plan Claude asks to start on, in the conversation: a band with its chip, title and Open in editor,
-/// then the plan itself, scrolling past 132 points, or less in a short card.
+/// The plan Claude asks to start on, in the conversation: its title and Open in editor on a quiet first line,
+/// then the whole plan, with no warm edge (its question has that); the conversation scrolls, not the card.
 struct OrcaAgentPlanCard: View {
     let text: String
     let file: String?
     let approved: Bool
-    var bodyHeight: CGFloat = 132
-
-    /// The plan's room in a conversation `room` tall: what's left with your request, its steps and the
-    /// plan's band above it, 48 to 132 points.
-    static func bodyHeight(room: CGFloat) -> CGFloat {
-        room <= 0 ? 132 : min(132, max(48, room - 120))
-    }
 
     var body: some View {
         let plan = OrcaAgentPlan(text)
-        let shape = RoundedRectangle(cornerRadius: OrcaAgentLook.cardCorner, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text(approved ? "Plan ✓" : "Plan").font(OrcaAgentLook.small).foregroundStyle(OrcaAgentLook.amber)
-                    .padding(.horizontal, 6).frame(height: 15)
-                    .background(RoundedRectangle(cornerRadius: OrcaAgentLook.tagCorner).fill(OrcaAgentLook.amber.opacity(0.12)))
+            HStack(spacing: 16) {
+                Text(approved ? "Plan ✓" : "Plan").foregroundStyle(OrcaAgentLook.muted)
                 Text(plan.title ?? "Claude's plan").lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 8)
                 if let file {
-                    OrcaAgentMiniLink(title: "Open in editor", help: "Open the plan's file", size: 10.5) {
+                    OrcaAgentMiniLink(title: "Open in editor", help: "Open the plan's file") {
                         NSWorkspace.shared.open(URL(fileURLWithPath: file))
                     }
+                    .padding(.trailing, -OrcaAgentLook.halfGap)
                 }
             }
-            .font(.system(size: 11, design: .monospaced)).foregroundStyle(OrcaAgentLook.faint)
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .overlay(alignment: .bottom) { Rectangle().fill(OrcaAgentLook.rule).frame(height: 1) }
-            ScrollView(.vertical) {
-                OrcaAgentReply(text: plan.body)
-                    .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(maxHeight: bodyHeight)
-            .fixedSize(horizontal: false, vertical: true)
+            .font(OrcaAgentLook.small).foregroundStyle(OrcaAgentLook.faint)
+            .padding(.leading, OrcaAgentLook.textInset).padding(.trailing, OrcaAgentLook.trailing)
+            .padding(.top, 4).frame(height: 36)
+            OrcaAgentReply(text: plan.body, listInk: OrcaAgentLook.text)
+                .padding(.leading, OrcaAgentLook.textInset).padding(.trailing, OrcaAgentLook.trailing)
+                .padding(.vertical, OrcaAgentLook.halfGap)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(OrcaAgentLook.surface)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(OrcaAgentLook.ruleStrong))
+        .padding(.vertical, 1)
+        .background(OrcaAgentLook.panel)
+        .clipShape(RoundedRectangle(cornerRadius: OrcaAgentLook.cardCorner))
     }
 }
 
@@ -886,15 +950,14 @@ struct OrcaAgentMiniLink: View {
     let title: String
     var help: String?
     var danger = false
-    var size: CGFloat = 11.5
     let action: () -> Void
     @State private var hovered = false
 
     var body: some View {
         Button(action: act) {
-            Text(title).font(.system(size: size, weight: .medium))
+            Text(title).font(OrcaAgentLook.small)
                 .foregroundStyle(hovered ? (danger ? OrcaAgentLook.red : OrcaAgentLook.text) : OrcaAgentLook.muted)
-                .padding(.horizontal, 6).padding(.vertical, 2)
+                .padding(.horizontal, OrcaAgentLook.halfGap).padding(.vertical, 1)
                 .contentShape(Rectangle())
         }
         .buttonStyle(OrcaAgentHoverStyle(radius: OrcaAgentLook.tagCorner))

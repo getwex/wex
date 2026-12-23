@@ -35,6 +35,9 @@ enum NewWindowChoice {
             guard let card else { return false }
             return card.canvas?.focusedCard === card
         }
+        let zone = canvas?.model.card(card.id).flatMap { canvas?.model.zone(for: $0.frame) }
+        card.sidebar.newWindowPrompt?.prefer(
+            agent: canvas?.model.setting(\.startsWith, in: zone), job: canvas?.model.setting(\.startsJob, in: zone))
         card.sidebar.newWindowPrompt?.zoneTint = canvas?.model.card(card.id).flatMap { canvas?.zoneTint(of: $0.frame) }
     }
 

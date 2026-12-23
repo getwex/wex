@@ -35,6 +35,33 @@ struct LosttyNotificationsTests {
         #expect(center.items.isEmpty)
     }
 
+    @Test func testCopiesGoOnlyOnDeleteAndUnaskedOnlyIfTicked() async {
+        let center = make()
+        let pane = UUID()
+        var deleted: [[String]] = []
+        var always = 0
+        func ask(_ copies: [String]) {
+            center.askToDelete(copies, of: "Login", pane: pane, delete: { deleted.append($0); return [] }, always: { always += 1 })
+        }
+        ask(["one"])
+        center.toggleCheck(center.items[0].id)
+        center.items[0].secondaryAction?()
+        #expect(center.items.isEmpty && deleted.isEmpty && always == 0)
+
+        ask(["one"])
+        #expect(!center.items[0].checked && center.items[0].stays)
+        ask(["two"])
+        #expect(center.items.map(\.group) == [["one", "two"]])
+        center.items[0].action?()
+        while deleted.isEmpty { await Task.yield() }
+        #expect(deleted == [["one", "two"]] && always == 0 && center.items.isEmpty)
+
+        ask(["three"])
+        center.toggleCheck(center.items[0].id)
+        center.items[0].action?()
+        #expect(always == 1)
+    }
+
     @Test func aRefreshedBubbleStaysWhereItIsAndADismissedOneStaysGone() {
         let center = make()
         let update = note(.update)

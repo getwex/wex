@@ -188,6 +188,9 @@ struct NewWindowProjectList: View {
                 } detail: {
                     EmptyView()
                 }
+                .disabled(!NewWindowPrompt.takes(job, prompt.agentChoice))
+                .opacity(NewWindowPrompt.takes(job, prompt.agentChoice) ? 1 : 0.4)
+                .help(NewWindowPrompt.takes(job, prompt.agentChoice) ? "" : "Captain works with Claude")
             }
         }
     }

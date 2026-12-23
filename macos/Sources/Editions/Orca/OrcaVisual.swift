@@ -11,7 +11,7 @@ import WebKit
 /// talk to Lostty.
 enum OrcaVisual {
     static let userVar = "LOSTTY_VISUAL"
-    /// The biggest page Lostty opens.
+    /// The biggest page Wex opens. `wex +visual` refuses a bigger one (`size_limit` in visual.zig): change both together.
     static let sizeLimit = 5 * 1024 * 1024
     static let newSize = CGSize(width: 760, height: 560)
 
@@ -34,6 +34,19 @@ enum OrcaVisual {
         let folder = url.deletingLastPathComponent().path
         guard folder != "/", folder != URL(fileURLWithPath: home).resolvingSymlinksInPath().standardizedFileURL.path else { return nil }
         return url
+    }
+
+    /// Why the page at `path` doesn't open, in the owner's words, and what to do about it.
+    static func trouble(_ path: String) -> (title: String, detail: String) {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: path) else {
+            return ("This page is gone", "Its file was moved or deleted.")
+        }
+        if let size = attributes[.size] as? Int, size > sizeLimit {
+            let megabytes = String(format: "%.1f", Double(size) / 1_048_576)
+            return ("This page is too big to open",
+                    "It's \(megabytes) MB, and Wex opens pages up to \(sizeLimit / 1_048_576) MB. Ask its agent to move the pictures and videos into files beside it.")
+        }
+        return ("Wex can't open this page", "It isn't a web page Wex can read.")
     }
 
     /// Whether the page may go to `url`: only to itself (a reload or an
@@ -102,6 +115,8 @@ final class OrcaVisualView: NSView, WKNavigationDelegate {
     /// The splash never stays longer than this.
     static let longest: TimeInterval = 10
     private var splash: NSView?
+    /// Covers the page while it can't open, saying why.
+    private(set) var trouble: NSView?
 
     init(page: URL) {
         self.page = page
@@ -145,8 +160,23 @@ final class OrcaVisualView: NSView, WKNavigationDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func reload() {
-        guard isOffline, let resolved = OrcaVisual.page(page.path) else { return }
+        guard isOffline else { return }
+        guard let resolved = OrcaVisual.page(page.path) else { return showTrouble() }
+        trouble?.removeFromSuperview()
+        trouble = nil
         web.loadFileURL(resolved, allowingReadAccessTo: resolved.deletingLastPathComponent())
+    }
+
+    private func showTrouble() {
+        trouble?.removeFromSuperview()
+        let (title, detail) = OrcaVisual.trouble(page.path)
+        let background = (NSApp.delegate as? AppDelegate)?.ghostty.config.backgroundColor ?? .black
+        let cover = NSHostingView(rootView: PageTrouble(title: title, detail: detail, background: background))
+        cover.frame = bounds
+        cover.autoresizingMask = [.width, .height]
+        addSubview(cover)
+        trouble = cover
+        liftSplash()
     }
 
     /// Each time the page finishes loading.

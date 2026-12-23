@@ -42,6 +42,8 @@ final class OrcaTypist {
 
     /// How long Lostty waits for a turn to start after Return.
     static let turnWait: TimeInterval = 15
+    /// How long the typed text may take to show in the box.
+    static let boxWait: TimeInterval = 15
     static let poll: TimeInterval = 0.25
 
     private let sleep: (TimeInterval) async -> Void
@@ -74,7 +76,13 @@ final class OrcaTypist {
     private func finish(_ text: String, in pane: OrcaTypingPane) async -> OrcaTypingOutcome {
         // Return sent with the text, Claude Code swallows it.
         await sleep(TicketDelivery.enterDelay)
-        guard Self.box(in: pane.screen(), holds: text) else { return .typedNotSubmitted }
+        // On a busy Mac Claude can take seconds to draw what was typed.
+        var waited: TimeInterval = 0
+        while !Self.box(in: pane.screen(), holds: text) {
+            guard waited < Self.boxWait else { return .typedNotSubmitted }
+            await sleep(Self.poll)
+            waited += Self.poll
+        }
         pane.pressReturn()
         if await turnStarts(in: pane, running: text) { return .sent }
         guard Self.box(in: pane.screen(), holds: text) else { return .requeued }
@@ -148,7 +156,7 @@ final class OrcaSurfacePane: OrcaTypingPane {
         view.map { TicketDelivery.screen(of: $0, session: session) } ?? ""
     }
 
-    var isWorking: Bool { !ClaudeRuntime.shared.phase(id).isOff }
+    var isWorking: Bool { ClaudeRuntime.shared.phase(id).inTurn }
 
     func write(_ text: String) -> Bool {
         view?.surfaceModel?.perform(action: TicketDelivery.textAction(text)) ?? false
@@ -157,7 +165,7 @@ final class OrcaSurfacePane: OrcaTypingPane {
     func pressReturn() {
         let id = id
         watch = watch ?? ClaudeRuntime.shared.$phases.sink { [weak self] phases in
-            guard phases[id] != nil else { return }
+            guard phases[id]?.inTurn == true else { return }
             MainActor.assumeIsolated { self?.turnStarted = true }
         }
         guard let model = view?.surfaceModel else { return }

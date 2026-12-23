@@ -30,7 +30,8 @@ own door, and has its own home and tmux. The installed Wex and its sessions are 
 4. **Look.** `debug-window.sh titles shot /path/out.png`, then read the picture. Check the test happened:
    the click landed on what you meant, and the text you typed is there.
 5. **Close it**: `debug-window.sh titles clean` quits it, ends its tmux server and queues its folder for
-   deletion in pending-deletions.md. Never `rm -rf` it yourself.
+   deletion in pending-deletions.md. Never `rm -rf` it yourself: after `wex +feature done`, Wex asks the
+   owner to delete the folders of the debug windows this terminal opened, and takes them off that list.
 
 ## Then
 

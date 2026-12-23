@@ -13,6 +13,8 @@ final class WexCanvasContent: NSView {
     private let toastHost: WexToastHost
     /// A page from the side menu, over everything.
     let pagePopup = WexPagePopup()
+    /// A zone's settings, over everything.
+    let zoneSettings: CanvasZoneSettingsPopup
     /// The card watching each page's agent, by the page's path.
     private var watching: [String: UUID] = [:]
     private let grip = WexGrip()
@@ -35,6 +37,7 @@ final class WexCanvasContent: NSView {
         chromeHost = WexChromeHost(rootView: WexChrome(state: sideMenu))
         askHost = WexAskHost(rootView: WexAskPanel(ask: sideMenu.ask, model: sideMenu.model))
         toastHost = WexToastHost(rootView: WexToastView(toast: sideMenu.toast))
+        zoneSettings = CanvasZoneSettingsPopup(canvas: canvas, list: sideMenu.model)
         super.init(frame: NSRect(x: 0, y: 0, width: 1280, height: 820))
         wantsLayer = true
         layer?.backgroundColor = NSColor(losttyHex: 0x0C0B0E).cgColor
@@ -47,6 +50,8 @@ final class WexCanvasContent: NSView {
         addSubview(toastHost)
         addSubview(askHost)
         addSubview(pagePopup)
+        addSubview(zoneSettings)
+        zoneSettings.shows = { [weak canvas] zone in canvas?.surface.zones.markSettings(zone) }
         grip.resized = { [weak self] dx, began in self?.resize(by: dx, began: began) }
         let ask = sideMenu.ask
         askHost.ask = ask
@@ -61,11 +66,12 @@ final class WexCanvasContent: NSView {
             list?.reveal = "p" + pane.uuidString
         }
         list.closeAsk = { [weak ask] in ask?.close() }
-        // Reshoot on a UI design page: typed into the terminal the page is listed under.
+        // Build on a design page: typed into the terminal the page is listed under, only while an agent runs there,
+        // as a shell would run what a file name says.
         pagePopup.sendToMaker = { [weak canvas] listed, text in
             guard let canvas, let pane = WexPages.shared.pane(of: listed),
                   let card = canvas.cards.first(where: { card in card.surfaceTree.contains { $0.id == pane } }),
-                  let surface = card.surfaceTree.first(where: { $0.id == pane }),
+                  let surface = card.surfaceTree.first(where: { $0.id == pane }), OrcaStack.runsAgent(surface),
                   TicketDelivery.type(text, into: surface) else { return nil }
             return surface.title.isEmpty ? "its terminal" : surface.title
         }
@@ -108,6 +114,7 @@ final class WexCanvasContent: NSView {
                 self.toggleMenu()
                 return nil
             }
+            if self.zoneSettings.takes(event) { return nil }
             if event.keyCode == 53, self.pagePopup.isOpen {
                 if !self.pagePopup.escapeInside() { self.pagePopup.closePage() }
                 return nil
@@ -189,6 +196,7 @@ final class WexCanvasContent: NSView {
         chromeHost.frame = NSRect(x: 0, y: 0, width: 240, height: 40)
         toastHost.frame = surface.frame
         pagePopup.frame = bounds
+        zoneSettings.frame = bounds
         let ask = sideMenu.ask
         // The box: 10 in from the menu's left and from its 1pt right border.
         let box = menuWidth - 21

@@ -15,6 +15,9 @@ enum TracePhase: Equatable {
         if case .racing(_, true) = self { true } else { false }
     }
 
+    /// Claude itself works. Once only its subagents or shells do, its box takes a message.
+    var inTurn: Bool { !isOff && !subagentsOnly }
+
     func applying(_ state: ClaudeState, now: Date) -> TracePhase {
         switch (state, self) {
         case (.busy, .off): .racing(since: now)

@@ -95,6 +95,10 @@ final class ClaudeRuntime: ObservableObject {
     /// after you approve with no new prompt. Each with when its turn began,
     /// for the request's end.
     private var hookTurns: [UUID: Date] = [:]
+    enum TurnEnding { case finished, failed, stopped }
+    /// How each pane's last turn ended; nil while one runs. Kept apart from `waits`, which a hook that
+    /// arrives late, such as a subagent's stop, clears.
+    private(set) var lastEnds: [UUID: TurnEnding] = [:]
     /// Panes with keys typed since their agent's last prompt: the prompt
     /// may hold half a message, so the trash's close check types nothing.
     private var typed: Set<UUID> = []
@@ -319,6 +323,7 @@ final class ClaudeRuntime: ObservableObject {
         heard[id] = nil
         typed.remove(id)
         idle[id] = nil
+        lastEnds[id] = lastEnds[id] ?? .stopped
         conversations[id] = nil
     }
 
@@ -381,6 +386,7 @@ final class ClaudeRuntime: ObservableObject {
     func workingLineGone(_ id: UUID) {
         guard case .racing(_, subagents: false) = phase(id) else { return }
         apply(.idle, to: id)
+        lastEnds[id] = .stopped
         PaneTurns.shared.stopped(id)
     }
 
@@ -406,6 +412,7 @@ final class ClaudeRuntime: ObservableObject {
             // nothing to respond to yet.
             seen.remove(id)
             awaiting.remove(id)
+            lastEnds[id] = nil
             // A new prompt: the last one's action is done.
             if state == .busy { setAction(nil, for: id) }
             idle[id] = nil
@@ -415,10 +422,12 @@ final class ClaudeRuntime: ObservableObject {
             awaiting.remove(id)
             setAction(nil, for: id)
             idle[id] = nil
+            lastEnds[id] = lastEnds[id] ?? .stopped
         case .idle:
             if wait?.asksOwner != true {
                 setAction(nil, for: id)
                 idle[id] = now()
+                lastEnds[id] = wait == .failed ? .failed : .finished
             }
             // Waiting for the user. Focused now means they see it already.
             if !unfocused.contains(id) {
@@ -545,10 +554,12 @@ extension ClaudeRuntime {
         case .idle:
             store(.off, for: id)
             waits[id] = wait ?? .finished
+            if wait?.asksOwner != true { lastEnds[id] = wait == .failed ? .failed : .finished }
             awaiting.insert(id)
         case .exit:
             store(.off, for: id)
             waits[id] = nil
+            lastEnds[id] = .stopped
             awaiting.remove(id)
         }
     }
