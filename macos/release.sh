@@ -5,9 +5,10 @@
 # Beta (CONTRIBUTING.md → Stable and beta). Run it only when the owner says
 # "release". One-time setup: CONTRIBUTING.md → Release.
 #   macos/release.sh [--version X.Y] [--dry-run]   stable X.Y, then X.Y beta 1
-#   macos/release.sh --beta [--dry-run]             the next beta of the latest stable
+#   macos/release.sh --beta [--version X.Y] [--dry-run]
+#                                                   the next beta of the newest release, or of X.Y
 #   macos/release.sh --make-key                     the update-signing key, into the app
-#   --dry-run: everything but publishing
+#   --dry-run: everything but publishing; also proves a commit before it's pushed
 set -eu
 cd "$(dirname "$0")/.."
 export PATH="$(brew --prefix zig@0.15)/bin:$PATH"
@@ -30,7 +31,7 @@ while [ $# -gt 0 ]; do
     --beta) BETA_ONLY=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --make-key) MAKE_KEY=1; shift ;;
-    *) echo "Usage: macos/release.sh [--version X.Y | --beta] [--dry-run] | --make-key" >&2; exit 2 ;;
+    *) echo "Usage: macos/release.sh [--beta] [--version X.Y] [--dry-run] | --make-key" >&2; exit 2 ;;
   esac
 done
 mkdir -p "$OUT"
@@ -66,12 +67,11 @@ if [ "$MAKE_KEY" = 1 ]; then
   exit 0
 fi
 
-[ "$BETA_ONLY" = 0 ] || [ -z "$OVERRIDE" ] || fail "--version names a stable release; a beta takes the latest stable's."
 
 step "Checking"
 [ -z "$(git status --porcelain)" ] || fail "commit or stash your changes first."
 git fetch -q origin main
-[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] \
+[ "$DRY_RUN" = 1 ] || [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] \
   || fail "this commit isn't GitHub's main. Push it to main (or check out origin/main) first."
 COMMIT=$(git rev-parse HEAD)
 gh auth status > /dev/null 2>&1 || fail "sign in to GitHub first: gh auth login"
@@ -90,11 +90,12 @@ STABLE_LATEST=$(gh release list --repo "$REPO" --limit 1 --exclude-drafts --excl
   --json tagName --jq '.[0].tagName // ""')
 TAGS=$(gh release list --repo "$REPO" --limit 1000 --exclude-drafts --json tagName --jq '.[].tagName')
 if [ "$BETA_ONLY" = 1 ]; then
-  [ -n "$STABLE_LATEST" ] || fail "make a stable release first: betas are numbered after it."
-  VERSION=${STABLE_LATEST#v}
-  BETA=$(echo "$TAGS" | $HELPER next-beta --stable "$STABLE_LATEST") || exit 1
   # Notes since the last release of either kind.
   SINCE=$(echo "$TAGS" | $HELPER newest-tag)
+  VERSION=${OVERRIDE:-${SINCE#v}}
+  VERSION=${VERSION%-beta.*}
+  [ -n "$VERSION" ] || fail "nothing is released yet, so say which version this is: --beta --version X.Y"
+  BETA=$(echo "$TAGS" | $HELPER next-beta --stable "v$VERSION") || exit 1
   NAME="Wex $VERSION beta $BETA"
 else
   VERSION=$($HELPER next-version --latest "$STABLE_LATEST" --override "$OVERRIDE") || exit 1
@@ -118,8 +119,9 @@ if [ -n "$SINCE" ]; then
   git fetch -q origin "refs/tags/$SINCE:refs/tags/$SINCE" 2> /dev/null || true
   git rev-parse -q --verify "refs/tags/$SINCE" > /dev/null && RANGE="$SINCE..HEAD"
 fi
+# Published history only: a local replace ref can graft on private commits.
 # shellcheck disable=SC2086 # RANGE is one or two words on purpose
-git log --no-merges --format=%s $RANGE | $HELPER notes > "$NOTES"
+GIT_NO_REPLACE_OBJECTS=1 git log --no-merges --format=%s $RANGE | $HELPER notes > "$NOTES"
 ${EDITOR:-nano} "$NOTES"
 grep -q '[^[:space:]]' "$NOTES" || fail "the notes are empty; nothing was released."
 
@@ -127,7 +129,12 @@ step "Building the engine"
 # Built here, not taken from macos/engine.sh: a download's engine names its
 # commit.
 ENGINE_VERSION="$(sed -n 's/^ *\.version = "\(.*\)",$/\1/p' build.zig.zon)-dev+$(git rev-parse --short HEAD)"
-zig build -Demit-macos-app=false -Doptimize=ReleaseFast -Dversion-string="$ENGINE_VERSION" > "$OUT/zig.log" 2>&1 \
+# C++ libraries record the folder they're built from, so Zig gets a private
+# copy of its packages (a clone, which takes no space) with no name in its path.
+ZIG_CACHE=$(mktemp -d /private/tmp/wex-release-zig.XXXXXX)
+trap 'rm -rf "$ZIG_CACHE"' EXIT
+[ ! -d "$HOME/.cache/zig/p" ] || cp -c -R "$HOME/.cache/zig/p" "$ZIG_CACHE/p" || fail "couldn't copy Zig's packages"
+ZIG_GLOBAL_CACHE_DIR="$ZIG_CACHE" zig build -Demit-macos-app=false -Doptimize=ReleaseFast -Dversion-string="$ENGINE_VERSION" > "$OUT/zig.log" 2>&1 \
   || failed "$OUT/zig.log" "the engine build failed"
 cat > "$OUT/ExportOptions.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -139,6 +146,14 @@ cat > "$OUT/ExportOptions.plist" << EOF
 </dict></plist>
 EOF
 
+# lacks APP TEXT WHY: stops if a file in the app has TEXT, or can't be read.
+lacks() {
+  FOUND=0
+  /usr/bin/grep -rqaF -e "$2" "$1" 2> "$OUT/lacks.log" || FOUND=$?
+  [ "$FOUND" != 0 ] || fail "the $CH app $3"
+  [ "$FOUND" = 1 ] && [ ! -s "$OUT/lacks.log" ] || failed "$OUT/lacks.log" "couldn't search the $CH app"
+}
+
 # build_dmg stable|beta: archives, signs, notarizes and staples one build in
 # $OUT/<channel>, then writes its feed there. Stable: Wex.dmg and
 # appcast.xml. Beta: Wex-Beta.dmg and appcast-beta.xml, its enclosure on
@@ -148,11 +163,12 @@ build_dmg() {
   DIR="$OUT/$CH"
   if [ "$CH" = beta ]; then
     DMG=Wex-Beta.dmg; FEED_FILE=appcast-beta.xml; VOLUME="Wex Beta"
-    CH_FEED=$BETA_FEED; CH_TAG=$BETA_TAG; CH_NAME="Wex $VERSION beta $BETA"; WANT=beta
-    set -- LOSTTY_CHANNEL=beta LOSTTY_BETA_NUMBER="$BETA" "INFOPLIST_KEY_CFBundleDisplayName=Wex Beta"
+    CH_FEED=$BETA_FEED; CH_TAG=$BETA_TAG; CH_NAME="Wex $VERSION beta $BETA"; WANT=beta; WANT_EDITION=orca
+    # The Orca edition: the Wex the README shows.
+    set -- LOSTTY_CHANNEL=beta LOSTTY_EDITION=orca LOSTTY_BETA_NUMBER="$BETA" "INFOPLIST_KEY_CFBundleDisplayName=Wex Beta"
   else
     DMG=Wex.dmg; FEED_FILE=appcast.xml; VOLUME=Wex
-    CH_FEED=$FEED; CH_TAG=$TAG; CH_NAME="Wex $VERSION"; WANT=""
+    CH_FEED=$FEED; CH_TAG=$TAG; CH_NAME="Wex $VERSION"; WANT=""; WANT_EDITION=""
     set --
   fi
   step "Building $CH_NAME ($BUILD)"
@@ -166,12 +182,21 @@ build_dmg() {
     ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO \
     "OTHER_CFLAGS=\$(inherited) -ffile-prefix-map=$PWD=." "$@" \
     > "$DIR/archive.log" 2>&1 || failed "$DIR/archive.log" "the $CH archive failed"
+  # The export signs what holds code, and leaves resource bundles with the
+  # development certificate, which names the developer's email.
+  find "$DIR/Wex.xcarchive/Products" -name "*.bundle" -type d > "$DIR/bundles.txt"
+  while read -r part; do
+    [ -d "$part/Contents/MacOS" ] || codesign --remove-signature "$part" 2>> "$DIR/unsign.log" \
+      || failed "$DIR/unsign.log" "couldn't take the development signature off ${part##*/}"
+  done < "$DIR/bundles.txt"
   xcodebuild -exportArchive -archivePath "$DIR/Wex.xcarchive" -exportPath "$DIR/export" \
     -exportOptionsPlist "$OUT/ExportOptions.plist" -allowProvisioningUpdates \
     > "$DIR/export.log" 2>&1 || failed "$DIR/export.log" "signing the $CH build as Developer ID failed"
   APP="$DIR/export/Wex.app"
   # This Mac's folders are nobody else's business.
-  ! grep -rqF "$PWD/" "$APP" || fail "the $CH app holds paths from this Mac ($PWD)"
+  lacks "$APP" "$PWD/" "holds paths from this Mac"
+  lacks "$APP" "$HOME/" "holds paths from this Mac"
+  lacks "$APP" "Apple Development: " "is partly signed with the development certificate, which names your email"
   codesign --verify --deep --strict "$APP" 2> "$DIR/codesign.log" || failed "$DIR/codesign.log" "the signature doesn't verify"
   # Notarization needs every helper (Sparkle's Autoupdate, Updater.app, its
   # XPC services) signed as Developer ID with a timestamp, not just the app.
@@ -191,6 +216,8 @@ build_dmg() {
     || fail "the $CH app's version isn't $VERSION"
   [ "$(/usr/libexec/PlistBuddy -c 'Print :LosttyChannel' "$INFO")" = "$WANT" ] \
     || fail "the $CH app isn't the $CH channel"
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :LosttyEdition' "$INFO")" = "$WANT_EDITION" ] \
+    || fail "the $CH app isn't the edition it should be (${WANT_EDITION:-core})"
 
   step "Making $DMG"
   rm -rf "$DIR/dmg"

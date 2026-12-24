@@ -94,9 +94,9 @@ Your phone talks to your Mac directly, over SSH, inside your own [Tailscale](htt
 
 ## Get started
 
-<!-- RELEASE: once a release exists, put the Mac download link here, above the build steps. -->
+**[Download Wex for Mac](https://github.com/getwex/wex/releases/download/beta/Wex-Beta.dmg)** (macOS 14 or later), open it, and drag Wex to Applications. Then run `brew install tmux`, which keeps your terminals running when Wex restarts and lets the iPhone app reach them. Wex is in beta, and tells you when there's an update.
 
-**You'll need** a Mac on macOS 15 or later, [Xcode 26](https://apps.apple.com/app/xcode/id497799835) (open it once) and [Homebrew](https://brew.sh).
+Or build it yourself. **You'll need** a Mac on macOS 15 or later, [Xcode 26](https://apps.apple.com/app/xcode/id497799835) (open it once) and [Homebrew](https://brew.sh).
 
 ### 1. Build Wex on your Mac
 
