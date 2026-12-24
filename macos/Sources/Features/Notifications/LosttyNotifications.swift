@@ -66,6 +66,8 @@ struct LosttyNotification: Identifiable {
         case silentStop(pane: UUID)
         /// A finished feature's test copies wait for the owner's OK to go.
         case testCopies(pane: UUID)
+        /// Wex is about to have a model name chats, or already does.
+        case backgroundWords
 
         /// Bubbles in the same slot replace each other (a connect result
         /// takes the place of its agent's "not connected" bubble).
@@ -79,6 +81,7 @@ struct LosttyNotification: Identifiable {
             case .keptWorktree(let branch): "kept-worktree-\(branch)"
             case .silentStop(let pane): "silent-stop-\(pane.uuidString)"
             case .testCopies(let pane): "test-copies-\(pane.uuidString)"
+            case .backgroundWords: "background-words"
             }
         }
     }

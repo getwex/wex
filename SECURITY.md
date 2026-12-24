@@ -24,5 +24,13 @@ problem is in Ghostty too, please report it to them as well.
   and needs approval again when it changes.
 - A link or dropped text from a terminal is checked before it opens or runs.
 
+## What Wex sends, and keeps
+
+- **Chat titles and summaries.** Wex sends a short part of a chat to your own
+  Claude or Codex account to write them. It tells you before the first one.
+  Turn it off in Settings → Agents.
+- **Sharpen.** While it's on, your prompts are kept in a log on your Mac, for
+  30 days.
+
 A program you run yourself has your account's full access, as in any terminal.
 Wex can't protect you from one.

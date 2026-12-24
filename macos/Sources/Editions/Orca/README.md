@@ -291,7 +291,9 @@ keeps its own data in `~/Library/Application Support/Wex/editions/orca/`.
   its terminal shows, so it never doubles that row. Haiku (or Codex) writes the few words, once per request, kept across
   restarts (`task-summaries.json`, by a hash of the request); until it
   answers, the request's first line stands in, and a short one-line request
-  is its own summary with no call. At the bottom of the terminal, above any
+  is its own summary with no call. Settings → Agents has a switch for
+  this and for the chat titles Wex writes, and a notice says so before the
+  first one is sent. At the bottom of the terminal, above any
   background task rows, a rule and the now line: a status mark (green
   working, amber waiting, red failed, grey done), what the agent does right
   now with the step's time (in the step lines' own words: "Edit
@@ -320,7 +322,7 @@ keeps its own data in `~/Library/Application Support/Wex/editions/orca/`.
   messages; it says "Reading…" while it reads one and "Sent as is" when
   it was fine. A message it rewrote gets a line above the bar, "Sharpened
   your message", with what it added; click the line to see what you typed
-  beside what Claude got. In the wex window style that line is
+  beside what Claude got. The log of your prompts keeps 30 days. In the wex window style that line is
   hidden for now, as in the wex artifact, until its look is redone; its
   code and data stay. Click the empty middle of
   the bar to edit it: every module shows a red X to remove it, and the

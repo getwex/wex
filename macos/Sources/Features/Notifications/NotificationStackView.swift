@@ -384,6 +384,7 @@ private struct NotificationBubble: View {
         case .keptWorktree: "arrow.triangle.branch"
         case .silentStop: "pause"
         case .testCopies: "trash.fill"
+        case .backgroundWords: "text.bubble.fill"
         }
     }
 
