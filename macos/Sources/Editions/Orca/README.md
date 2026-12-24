@@ -1,7 +1,7 @@
 # Wex Beta · Orca
 
-This edition is Core Wex plus the best parts of Orca, an open-source app
-that runs coding agents side by side, adapted to Wex's canvas.
+This edition is Core Wex plus ideas from [Orca](https://github.com/stablyai/orca),
+an open-source app that runs coding agents side by side, adapted to Wex's canvas.
 
 Go back to Core any time: menu bar → Edition → Core. Your terminals keep
 running, and Core's canvas, zones and tickets are untouched; this edition
