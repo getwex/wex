@@ -75,8 +75,8 @@ Wex has two halves: the terminal engine (Zig, in `src/`), built into
 To build a release copy and install it as `/Applications/Wex.app`:
 
 ```sh
-macos/install.sh --stable   # Wex, as people download it
-macos/install.sh            # Wex Beta (see Stable and beta)
+macos/install.sh            # Wex Beta, as people download it
+macos/install.sh --stable   # Wex without its beta features (see Stable and beta)
 ```
 
 ### Test
@@ -142,8 +142,8 @@ The `GHOSTTY_LOG` environment variable picks where logs go: `stderr`,
 
 Wex comes in two builds of the same `main`:
 
-- **Wex**, stable: the finished build people download.
-- **Wex Beta**: the same, plus features that aren't finished yet. Today that's Branches and the canvas.
+- **Wex Beta**: the build people download today, with everything the README shows.
+- **Wex**, stable: the same without the features still marked beta, which today are Branches and the canvas. Nothing is released from it until the canvas is.
 
 Both are `/Applications/Wex.app` with the same settings, terminals and phone pairing, so a Mac has one or the other. The beta says "Wex Beta" and has a BETA band on its icon. Each follows its own update feed; to switch, download the other one.
 
@@ -154,9 +154,9 @@ Both are `/Applications/Wex.app` with the same settings, terminals and phone pai
 
 ### Editions
 
-Wex Beta also comes in editions. **Core** is `main`: the owner's own Wex. Each other edition is Core with one agent harness integrated, built from its own branch, `edition/<name>`. Editions stay local; only `main` is pushed, and releases are built from `main`, so what people download is always Core.
+Wex Beta also comes in editions. **Core** is `main`: the owner's own Wex. Each other edition is Core with one agent harness integrated, built from its own branch, `edition/<name>`. Editions stay local; only `main` is pushed, and releases are built from `main`, so what people download is never one of these.
 
-- Orca was promoted: its code is in `main` and `macos/install.sh` builds Wex Beta as Orca by default (`--edition core` for plain Wex), so it has no branch. Releases (`--stable`) are still Core.
+- Orca was promoted: its code is in `main` and `macos/install.sh` builds Wex Beta as Orca by default (`--edition core` for plain Wex), so it has no branch. Beta releases are Orca too; stable is Core.
 - Start an edition from main: `git branch edition/<name> main`. Build it from that branch, or from a worktree branched from it, with `macos/install.sh` (the name comes from the branch) or `macos/install.sh --edition <name>`.
 - A build carries its edition in its Info.plist (`LosttyEdition`, read by `LosttyEdition.current`). An edition's About window says "Wex Beta · Orca"; Core's is unchanged.
 - `install.sh` keeps every beta edition it installs in `~/Library/Application Support/Wex/Editions/<name>.app`. The first install that uses this keeps the Core build it replaces there too. Once the library holds more than one edition, the menu bar shows **Edition** to switch between them; switching restarts into the other edition, keeping every terminal.
@@ -176,10 +176,11 @@ Export `WEX_TEAM_ID` with your Apple Developer team ID for both release and phon
 Then, from a clean checkout of GitHub's `main`:
 
 ```sh
-macos/release.sh --dry-run   # everything but publishing
-macos/release.sh             # 0.2, 0.3, …; --version 1.0 to jump
+macos/release.sh --beta --dry-run   # everything but publishing
+macos/release.sh --beta             # Wex Beta, what the README links to
+macos/release.sh                    # stable: 0.2, 0.3, …; --version 1.0 to jump
 ```
 
 It opens the release notes in `$EDITOR` first; an empty file stops it.
 
-Each stable release also publishes its matching beta (`vX.Y-beta.1`, as a pre-release, plus the fixed `beta` release that holds the beta's feed). To publish a beta by itself, run `macos/release.sh --beta`: the next beta of the latest stable, with notes since the last release of either kind.
+Each stable release also publishes its matching beta (`vX.Y-beta.1`, as a pre-release, plus the fixed `beta` release that holds the beta's feed). To publish a beta by itself, run `macos/release.sh --beta`: the next beta of the newest release, with notes since that one. Before a version's first beta, name it: `macos/release.sh --beta --version 0.3`.
