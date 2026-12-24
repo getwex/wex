@@ -11,7 +11,7 @@ import Foundation
 /// new message of yours: its topic, from what you asked and the reply.
 @MainActor
 final class RecapTitles {
-    static let shared = RecapTitles(store: RecapTitles.storeURL)
+    static let shared = RecapTitles(store: RecapTitles.storeURL, allowed: BackgroundWords.allowed)
     /// How much of a conversation file's end to look through first.
     nonisolated static let tailBytes = 512 * 1024
 
@@ -26,9 +26,12 @@ final class RecapTitles {
     private let store: URL?
     /// Lostty is quitting: its panes closing don't end their conversations.
     private var quitting = false
+    /// Whether a model may be asked now (`BackgroundWords`).
+    private let allowed: () -> Bool
 
-    init(store: URL? = nil) {
+    init(store: URL? = nil, allowed: @escaping () -> Bool = { true }) {
         self.store = store
+        self.allowed = allowed
         if let store, let data = try? Data(contentsOf: store),
            let saved = try? JSONDecoder().decode([String: String].self, from: data) {
             titles = Dictionary(uniqueKeysWithValues: saved.compactMap { key, title in UUID(uuidString: key).map { ($0, title) } })
@@ -72,7 +75,7 @@ final class RecapTitles {
     /// watched for recaps, starting with the latest one already there, and
     /// the turn's topic is named if it answered a new message of yours.
     func turnEnded(pane: UUID, path: String) {
-        guard let location = TranscriptLocation.allowed(path), location.agent == .claude else { return }
+        guard let location = TranscriptLocation.allowed(path), location.agent == .claude, allowed() else { return }
         let path = location.url.path
         if watches[pane]?.path != path { watch(pane, path: path) }
         name(pane)
@@ -131,7 +134,7 @@ final class RecapTitles {
     }
 
     private func check(_ pane: UUID) {
-        guard var watch = watches[pane] else { return }
+        guard var watch = watches[pane], allowed() else { return }
         guard !watch.running else {
             watches[pane]?.again = true
             return

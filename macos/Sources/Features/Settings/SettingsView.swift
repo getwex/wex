@@ -474,6 +474,7 @@ private struct AgentsPane: View {
     @ObservedObject var sleep: SleepPreferences
     let observesTurns: Bool
     let isCore: Bool
+    @AppStorage(BackgroundWords.key, store: .ghostty) private var words = true
     @AppStorage(MonitorDetail.key, store: .ghostty) private var detail = MonitorDetail.comprehensive.rawValue
     @State private var templates = PageTemplates.on
     @State private var deletesCopies = TestCopyCleanup.unasked
@@ -486,6 +487,18 @@ private struct AgentsPane: View {
                                 + "Off summarizes only when asked.") {
                     SettingsSwitch(label: "Summarize turns in the background", isOn: $observer.background)
                 }
+            }
+        }
+        SettingsGroup {
+            SettingsRow(title: "Name and summarize chats automatically",
+                        caption: words
+                            ? "Sends a short part of a chat to your own Claude or Codex account."
+                            : "Nothing is sent. Chats keep the names their agents give them.") {
+                SettingsSwitch(label: "Name and summarize chats automatically", isOn: $words)
+            }
+            .onChange(of: words) { _, _ in
+                UserDefaults.ghostty.set(true, forKey: BackgroundWords.toldKey)
+                LosttyNotifications.shared.dismiss(kind: .backgroundWords)
             }
         }
         SettingsGroup {

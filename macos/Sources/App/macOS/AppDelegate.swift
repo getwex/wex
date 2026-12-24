@@ -420,6 +420,7 @@ class AppDelegate: NSObject,
         // Keys typed since an agent's last prompt keep the trash's close
         // check from typing into that prompt.
         PaneTyping.watchKeys()
+        SharpenLogTrim.start()
         // Backtick in an agent's pane dictates to it.
         VoiceDictation.shared.start()
         ClaudeRuntime.shared.messageKeptInside = { CanvasController.shared?.messageKeptInside(pane: $0, target: $1) }

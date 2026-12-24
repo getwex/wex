@@ -9,7 +9,8 @@ import Foundation
 /// short line is its own summary and costs no call.
 @MainActor
 final class WexTaskSummaries: ObservableObject {
-    static let shared = WexTaskSummaries(url: OrcaData.folder.appendingPathComponent("task-summaries.json"))
+    static let shared = WexTaskSummaries(url: OrcaData.folder.appendingPathComponent("task-summaries.json"),
+                                         allowed: BackgroundWords.allowed)
     /// The most kept on disk, newest first.
     static let keep = 200
     /// A request this short, on one line, needs no summary.
@@ -26,8 +27,12 @@ final class WexTaskSummaries: ObservableObject {
     private var running: Set<String> = []
     private var summarizer: SummarizerKind?
 
-    init(url: URL?) {
+    /// Whether a model may be asked now (`BackgroundWords`).
+    private let allowed: () -> Bool
+
+    init(url: URL?, allowed: @escaping () -> Bool = { true }) {
         self.url = url
+        self.allowed = allowed
         entries = url.flatMap { try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: $0)) } ?? [:]
     }
 
@@ -41,7 +46,7 @@ final class WexTaskSummaries: ObservableObject {
     /// it is short enough as it is.
     func request(_ ask: String) {
         let key = Self.key(ask)
-        guard entries[key] == nil, !running.contains(key), !Self.isShort(ask) else { return }
+        guard entries[key] == nil, !running.contains(key), !Self.isShort(ask), allowed() else { return }
         running.insert(key)
         Task {
             let kind = await summarizerKind()

@@ -69,7 +69,8 @@ struct OrcaInstallWords: Codable, Equatable {
 /// A single writer shares work across installer cards and across the three stages.
 @MainActor
 final class OrcaInstallSummaries: ObservableObject {
-    static let shared = OrcaInstallSummaries(url: OrcaData.folder.appendingPathComponent("install-summaries.json"))
+    static let shared = OrcaInstallSummaries(url: OrcaData.folder.appendingPathComponent("install-summaries.json"),
+                                             allowed: BackgroundWords.allowed)
 
     private struct Entry: Codable {
         let words: OrcaInstallWords
@@ -83,8 +84,12 @@ final class OrcaInstallSummaries: ObservableObject {
     private var writing = false
     private var providers: [String: SummarizerKind] = [:]
 
-    init(url: URL) {
+    /// Whether a model may be asked now (`BackgroundWords`).
+    private let allowed: () -> Bool
+
+    init(url: URL, allowed: @escaping () -> Bool = { true }) {
         self.url = url
+        self.allowed = allowed
         entries = (try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: url))) ?? [:]
     }
 
@@ -118,7 +123,7 @@ final class OrcaInstallSummaries: ObservableObject {
     }
 
     func request(_ item: OrcaInstallQueueItem) {
-        guard entries[item.key] == nil, requested.insert(item.key).inserted else { return }
+        guard entries[item.key] == nil, allowed(), requested.insert(item.key).inserted else { return }
         pending.append(item)
         guard !writing else { return }
         writing = true
