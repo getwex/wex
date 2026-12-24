@@ -493,7 +493,7 @@ private struct AgentsPane: View {
             SettingsRow(title: "Name and summarize chats automatically",
                         caption: words
                             ? "Sends a short part of a chat to your own Claude or Codex account."
-                            : "Nothing is sent. Chats keep the names their agents give them.") {
+                            : "Chats keep the names their agents give them.") {
                 SettingsSwitch(label: "Name and summarize chats automatically", isOn: $words)
             }
             .onChange(of: words) { _, _ in
