@@ -42,8 +42,8 @@ extension LosttyNotifications {
         var note = LosttyNotification(
             kind: .backgroundWords,
             title: "Wex names your chats for you",
-            detail: "To write titles and summaries, it sends a short part of a chat to your own Claude or Codex account. "
-                + "You can change this in Settings → Agents.",
+            // Two lines show at most: who gets the chat has to fit.
+            detail: "It sends a short part of a chat to your own Claude or Codex account.",
             actionTitle: "Keep on",
             action: answer(true))
         note.secondaryTitle = "Turn off"
