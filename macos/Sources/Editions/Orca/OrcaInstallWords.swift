@@ -131,6 +131,10 @@ final class OrcaInstallSummaries: ObservableObject {
             defer { writing = false }
             while !pending.isEmpty {
                 let next = pending.removeFirst()
+                guard allowed() else {
+                    requested.remove(next.key)
+                    continue
+                }
                 guard let words = await Self.write(next, run: run) else { continue }
                 entries[next.key] = Entry(words: words, at: Date())
                 if entries.count > 200, let oldest = entries.min(by: { $0.value.at < $1.value.at }) {
