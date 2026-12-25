@@ -7,6 +7,8 @@ import Foundation
 struct LosttyEdition: Equatable, Hashable {
     static let infoKey = "LosttyEdition"
     static let core = LosttyEdition(name: "core")
+    /// The code name of the edition people download.
+    static let full = "orca"
 
     /// Lowercase letters, digits and dashes, as in the branch name.
     let name: String
@@ -25,13 +27,16 @@ struct LosttyEdition: Equatable, Hashable {
 
     var isCore: Bool { name == "core" }
 
-    /// "orca" → "Orca", "agent-teams" → "Agent Teams".
+    /// "agent-teams" → "Agent Teams". The edition people download goes by
+    /// what it is, not by its code name.
     var title: String {
-        name.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+        if name == Self.full { return "Full" }
+        return name.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
     }
 
-    /// What follows the app's name where the build shows: nothing for Core.
-    var suffix: String { isCore ? "" : " · \(title)" }
+    /// What follows the app's name where the build shows: nothing for
+    /// Core, or for the edition people download.
+    var suffix: String { isCore || name == Self.full ? "" : " · \(title)" }
 
     static func normalized(_ raw: String) -> String? {
         let name = raw.trimmingCharacters(in: .whitespaces).lowercased()

@@ -62,7 +62,7 @@ struct AboutView: View {
                         .tint(.secondary)
                         .opacity(0.8)
                     if let url = ghosttyURL {
-                        Link("Built on Ghostty, by Mitchell Hashimoto and contributors", destination: url)
+                        Link("Built on Ghostty", destination: url)
                             .font(.caption)
                             .opacity(0.8)
                     }

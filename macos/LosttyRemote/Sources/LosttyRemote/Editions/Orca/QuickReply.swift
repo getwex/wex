@@ -2,7 +2,7 @@ import Citadel
 import Foundation
 
 /// A reply typed under a waiting row, sent into its terminal without
-/// opening it: Orca's guarded send, in tmux. The Mac checks the terminal
+/// opening it: a guarded send, in tmux. The Mac checks the terminal
 /// again at send time, pastes the text as one bracketed paste, waits a
 /// moment, checks again, and only then presses Enter. It never types into
 /// a permission prompt or a question menu, never into a terminal whose
@@ -74,7 +74,7 @@ public enum QuickReply {
         return cleaned.isEmpty ? nil : cleaned
     }
 
-    /// The pause between the paste and Enter, as Orca's.
+    /// The pause between the paste and Enter.
     static let settle = "0.1"
 
     public static func command(sessionID: String, name: String, text: String) throws -> String {

@@ -286,10 +286,10 @@ final class OrcaMonitorFix: ObservableObject {
     /// Memory by app: each process's footprint, added to the app bundle it runs from.
     private nonisolated static func appMemory() -> [String: UInt64] {
         var pids = [pid_t](repeating: 0, count: 8192)
-        let count = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
+        _ = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)) // the unused end stays 0
         var byApp: [String: UInt64] = [:]
         var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
-        for pid in pids.prefix(max(count, 0)) where pid > 0 {
+        for pid in pids where pid > 0 {
             guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { continue }
             let full = String(cString: path)
             guard let end = full.range(of: ".app/") else { continue }

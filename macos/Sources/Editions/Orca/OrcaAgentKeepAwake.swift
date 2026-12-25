@@ -2,7 +2,7 @@
 import AppKit
 import Combine
 
-/// Stay Awake While Agents Work, from Orca: while it's on and an agent in
+/// Stay Awake While Agents Work: while it's on and an agent in
 /// any pane is working, the Mac doesn't idle-sleep. The display can still
 /// sleep, and closing the lid still sleeps the Mac; no power settings
 /// change, so there's nothing to put back.

@@ -174,7 +174,7 @@ struct OrcaCanvasItemsTests {
 struct OrcaGuideTests {
     @Test func headingsParagraphsAndBulletsComeApart() {
         let blocks = OrcaGuideBlock.blocks(of: """
-            # Lostty Beta · Orca
+            # Wex Beta
 
             This edition is Core
             plus Orca.
@@ -190,7 +190,7 @@ struct OrcaGuideTests {
             #notaheading
             """)
         #expect(blocks == [
-            .heading(level: 1, text: "Lostty Beta · Orca"),
+            .heading(level: 1, text: "Wex Beta"),
             .paragraph("This edition is Core plus Orca."),
             .heading(level: 2, text: "What it adds"),
             .paragraph("**Agents hear what happened.** When a ticket moves, Lostty says so."),
@@ -216,7 +216,7 @@ struct OrcaGuideTests {
     @MainActor
     @Test func theGuideIsTheEditionsReadme() throws {
         let readme = try #require(OrcaGuide.readme)
-        #expect(readme.hasPrefix("# Wex Beta · Orca"))
+        #expect(readme.hasPrefix("# Wex Beta\n"))
     }
 }
 

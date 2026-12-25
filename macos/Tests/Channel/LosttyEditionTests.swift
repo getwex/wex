@@ -21,7 +21,7 @@ struct LosttyEditionTests {
 
     @Test func onlyAnEditionNamesItselfAfterTheBeta() {
         #expect(LosttyChannel.beta.name(edition: .core) == "Wex Beta")
-        #expect(LosttyChannel.beta.name(edition: LosttyEdition(name: "orca")) == "Wex Beta · Orca")
+        #expect(LosttyChannel.beta.name(edition: LosttyEdition(name: "orca")) == "Wex Beta")
         #expect(LosttyChannel.stable.name(edition: LosttyEdition(name: "orca")) == "Wex")
     }
 }
@@ -45,7 +45,7 @@ struct EditionLibraryTests {
     }
 
     @Test func aLineNamesTheEditionAndItsBuild() {
-        #expect(EditionLibrary.title(entry("orca", version: "0.4 beta 3")) == "Orca  0.4 beta 3 (abc1234)")
+        #expect(EditionLibrary.title(entry("orca", version: "0.4 beta 3")) == "Full  0.4 beta 3 (abc1234)")
         #expect(EditionLibrary.title(entry("core", version: nil, commit: nil)) == "Core")
     }
 

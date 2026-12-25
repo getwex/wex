@@ -1,9 +1,9 @@
 #!/bin/sh
 # Builds Wex (ReleaseLocal) and installs /Applications/Wex.app.
-#   macos/install.sh             Wex Beta, with Orca (this Mac runs the beta features)
-#   macos/install.sh --stable    stable, what people download
+#   macos/install.sh             Wex Beta, what people download
+#   macos/install.sh --stable    stable, without the beta features
 #   macos/install.sh --previous  back to the build this one replaced
-#   macos/install.sh --edition core  Wex Beta without Orca
+#   macos/install.sh --edition core  Wex Beta without its full edition
 #   macos/install.sh --edition <name>  another edition of Wex Beta (AGENTS.md → Editions);
 #                                    on an edition/<name> branch the name is implied
 # Wex was Lostty: the first install over /Applications/Lostty.app keeps it as

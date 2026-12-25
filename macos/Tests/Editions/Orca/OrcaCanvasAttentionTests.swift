@@ -136,7 +136,7 @@ struct OrcaCanvasAttentionTests {
         #expect(AttentionPaletteRow.subtitle(attention: .needsPermission, zone: "Testbench › Login", folder: "~/src/testbench")
             == "Needs permission · Testbench › Login · ~/src/testbench")
         #expect(AttentionPaletteRow.subtitle(attention: .quiet(since: clock.now), zone: nil, folder: "~/src")
-            == "No recent update · ~/src")
+            == "Gone quiet · ~/src")
         #expect(AttentionPaletteRow.subtitle(attention: nil, zone: nil, folder: "~/src") == "~/src")
         #expect(AttentionPaletteRow.subtitle(attention: nil, zone: nil, folder: nil) == nil)
     }

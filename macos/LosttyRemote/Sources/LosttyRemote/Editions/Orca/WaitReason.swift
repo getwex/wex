@@ -17,7 +17,7 @@ public enum WaitReason: String, Codable, CaseIterable, Sendable {
         self.init(tag: try decoder.singleValueContainer().decode(String.self))
     }
 
-    /// Orca's split: anything Claude can't get past without you, or a
+    /// The split: anything Claude can't get past without you, or a
     /// finished turn.
     public var attention: Attention {
         self == .finished ? .done : .needsYou

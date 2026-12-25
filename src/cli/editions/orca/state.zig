@@ -74,8 +74,9 @@ pub fn notificationWait(root: std.json.Value) ?Wait {
     return null;
 }
 
-/// A PostCompact after the owner's own /compact, which may end with no
-/// Stop. Auto-compaction carries on with the turn.
+/// The owner typed /compact and it's finished, so the agent is idle.
+/// Claude doesn't always send a Stop then. A compaction Claude starts
+/// itself is part of a turn, so it doesn't count.
 pub fn isManualCompact(root: std.json.Value) bool {
     const trigger = string(root, "trigger") orelse return false;
     return isEvent(root, "PostCompact") and std.mem.eql(u8, trigger, "manual");

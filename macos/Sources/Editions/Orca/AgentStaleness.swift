@@ -4,8 +4,8 @@ import Foundation
 
 /// Lights nobody has vouched for lately. A pane whose light runs (Claude
 /// or only its subagents) with no hook and no working line for `after`
-/// is quiet: it shows "no update in 34m" and a dimmed light, and is never
-/// taken for done, since silence proves nothing. Covers a lost
+/// is quiet: it shows "quiet for 40m" and a dimmed light, and isn't
+/// counted as done. Covers a lost
 /// SubagentStop that would keep the bottom-edge light running forever.
 @MainActor
 final class AgentStaleness: ObservableObject {
@@ -48,10 +48,10 @@ final class AgentStaleness: ObservableObject {
         return result
     }
 
-    /// "no update in 34m", "no update in 3h".
+    /// "quiet for 40m", "quiet for 3h".
     nonisolated static func label(since: Date, now: Date) -> String {
         let minutes = max(0, Int(now.timeIntervalSince(since) / 60))
-        return minutes < 120 ? "no update in \(minutes)m" : "no update in \(minutes / 60)h"
+        return minutes < 120 ? "quiet for \(minutes)m" : "quiet for \(minutes / 60)h"
     }
 }
 #endif

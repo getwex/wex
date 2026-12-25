@@ -15,7 +15,7 @@ pub const Options = struct {
     }
 };
 
-/// The `open-terminal` command (Orca edition) asks the running Wex for
+/// The `open-terminal` command asks the running Wex for
 /// a new terminal in a folder, the way the phone does, and starts an agent
 /// in it: `wex +open-terminal <folder> [--branch <name>] [--agent
 /// claude|codex|agy|none] [--model <model>] [--permission ask|edits|auto|full]

@@ -1,4 +1,4 @@
-//! The `feature` command (Orca edition): a terminal's feature ends, and
+//! The `feature` command: a terminal's feature ends, and
 //! what it opened for it ends with it. The agent names its feature with
 //! `wex +ticket working "<feature>"`; each helper it opens is that
 //! feature's (helpers.zig). When the feature is installed or parked, the

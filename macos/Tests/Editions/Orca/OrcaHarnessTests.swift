@@ -119,7 +119,7 @@ struct OrcaHarnessTests {
         #expect(prompt.hasPrefix(TicketDelivery.prompt(for: working(), feature: "Login")))
         #expect(prompt.contains("wex +ticket review TB-8"))
         #expect(prompt.contains("Use blocked, not review, if it isn't done."))
-        #expect(prompt.contains("never with a question-prompt tool"))
+        #expect(prompt.contains("Put your questions in your reply"))
     }
 
     @Test func everyZoneAgentGetsTheTierMapAndOnlyTheManagerHearsHowNewsComes() throws {

@@ -84,7 +84,7 @@ final class OrcaBoardStore: ObservableObject {
     }
 }
 
-/// `lostty +ticket add … --after TB-6`: the one link of Orca's task graph
+/// `lostty +ticket add … --after TB-6`: the one link between tickets
 /// Lostty keeps. A queued ticket waits while the ticket it's after is on
 /// the board and not done.
 enum OrcaAfter {
@@ -118,7 +118,7 @@ enum OrcaAfter {
     }
 }
 
-/// When a repeating ticket comes back: one of Orca's presets, in local
+/// When a repeating ticket comes back: one of the presets, in local
 /// time. `hour` is unused by hourly, `weekday` (1 Sunday … 7 Saturday)
 /// by all but weekly.
 struct OrcaRepeat: Codable, Equatable, Hashable {
@@ -185,7 +185,7 @@ enum OrcaScheduleStep: Equatable {
     case missed(slot: Date)
 }
 
-/// Orca's automation clock: a 60 s tick, one run at launch, at most one
+/// The repeat clock: a 60 s tick, one run at launch, at most one
 /// catch-up within 12 hours of its slot, no backfill, one run per slot.
 enum OrcaScheduleClock {
     static let tick: TimeInterval = 60

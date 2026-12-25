@@ -2,7 +2,7 @@
 import SwiftUI
 
 /// In an expanded Branches row whose worktree git paused: what's paused,
-/// and the button that types Orca's resolve-conflicts prompt into the
+/// and the button that types the resolve-conflicts prompt into the
 /// worktree's card.
 struct OrcaResolveConflicts: View {
     let paused: PausedWorktree

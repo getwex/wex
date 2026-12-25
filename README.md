@@ -14,7 +14,6 @@ See which one needs you. Answer it from your desk, or from your iPhone.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-3FB27F?style=flat-square)](LICENSE)
 [![macOS and iOS](https://img.shields.io/badge/platform-macOS%20%7C%20iOS-211E26?style=flat-square)](#get-started)
-[![Built on Ghostty](https://img.shields.io/badge/engine-Ghostty-4C8DF6?style=flat-square)](https://ghostty.org)
 
 [Get started](#get-started) · [What it does](#see-every-agent-at-once) · [iPhone](#leave-your-desk-not-your-terminals) · [Get help](SUPPORT.md)
 
@@ -30,7 +29,7 @@ One coding agent fits in a tab. Ten don't.
 
 Once you run agents across projects and worktrees, you lose track: which one is working, which one has sat on a permission prompt for twelve minutes, and what you asked it an hour ago.
 
-Wex puts every terminal on one canvas, tells you in plain words what each agent is doing, and brings the one that needs you to the front. It's a native Mac app on [Ghostty](https://ghostty.org)'s terminal engine, with an iPhone app for when you walk away.
+Wex puts every terminal on one canvas, tells you in plain words what each agent is doing, and brings the one that needs you to the front. It's a native Mac app, with an iPhone app for when you walk away.
 
 ## See every agent at once
 
@@ -155,9 +154,7 @@ More in [Wex on your iPhone](docs/phone-access.md), or set the Mac up [by hand](
 
 ## Built on Ghostty
 
-Wex is built on [Ghostty](https://ghostty.org), the fast, native terminal by Mitchell Hashimoto and the Ghostty contributors. Every character you see is drawn by Ghostty's engine. Wex adds the canvas, the agents and the iPhone on top.
-
-If you love how fast Wex feels, that's Ghostty. [Go give it a star](https://github.com/ghostty-org/ghostty).
+Wex started from [Ghostty](https://ghostty.org) and still uses its terminal engine. Wex adds the canvas, the agent tools, voice, tickets and the iPhone app.
 
 ## More
 
@@ -168,4 +165,4 @@ If you love how fast Wex feels, that's Ghostty. [Go give it a star](https://gith
 
 ## License
 
-MIT, like Ghostty before it. See [LICENSE](LICENSE). Wex was called Lostty until December 2026. The Claude, OpenAI and Gemini names and marks belong to their owners; Wex isn't affiliated with them.
+MIT. See [LICENSE](LICENSE). Wex was called Lostty until December 2026. The Claude, OpenAI and Gemini names and marks belong to their owners; Wex isn't affiliated with them.

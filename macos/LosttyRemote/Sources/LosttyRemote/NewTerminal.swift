@@ -239,7 +239,7 @@ public enum TerminalAgent: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// How freely a launched agent acts without asking (Orca's levels).
+/// How freely a launched agent acts without asking.
 public enum AgentPermission: String, Codable, CaseIterable, Sendable {
     case ask, edits, auto, full
 

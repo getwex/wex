@@ -1,7 +1,7 @@
 # Getting help with Wex
 
 - **Build fails** — Check the [Mac instructions](README.md#1-build-wex-on-your-mac). For an install build failure, look near the first error in `macos/build/last-install.log`.
-- **Missing Race or helpers** — Check which edition you installed. The README uses Wex Beta with Orca.
+- **Missing something the README shows** — [Download the newest Wex Beta](README.md#get-started). A copy built with `--stable` or `--edition core` leaves features out.
 - **Agent won’t start** — Try its CLI in a plain shell first. Check sign-in and the [agent integration](skills/README.md).
 - **Phone can’t connect** — Keep the Mac awake with Wex open. Check both devices in Tailscale and revisit [Phone Access](docs/phone-access.md).
 

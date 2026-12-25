@@ -1,10 +1,10 @@
 #if os(macOS)
 import Foundation
 
-/// Orca: a new worktree gets private copies of the files git ignores that
+/// A new worktree gets private copies of the files git ignores that
 /// the repo needs to build (an engine build, installed packages), listed in
 /// the main checkout's `.worktreeinclude` (gitignore patterns, as Claude
-/// Code and Orca read it). Each is an APFS clone (`cp -c`), so it costs
+/// Code reads it). Each is an APFS clone (`cp -c`), so it costs
 /// next to nothing and a build in the worktree never writes into the main
 /// checkout's copy. Only what git ignores: tracked files come with the
 /// checkout, and untracked work stays where it is. Blocking.

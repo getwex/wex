@@ -4,18 +4,16 @@ import Testing
 @testable import Lostty
 
 struct OrcaReviewNotesTests {
-    @Test func notesReadAsOrcasDiffNotesOneBlockEach() {
+    @Test func notesReadOneBlockEach() {
         var notes = OrcaReviewNotes()
         notes.add(path: "src/auth/login.ts", line: 42, text: "Don't swallow this error")
         notes.add(path: "src/auth/login.ts", line: 50, text: "Extract this into a helper.\nAlso add a \"test\".")
         #expect(notes.beginSend() == """
-            File: src/auth/login.ts
-            Line: 42
-            User comment: "Don't swallow this error"
+            src/auth/login.ts:42
+            My note: "Don't swallow this error"
 
-            File: src/auth/login.ts
-            Line: 50
-            User comment: "Extract this into a helper.\\nAlso add a \\"test\\"."
+            src/auth/login.ts:50
+            My note: "Extract this into a helper.\\nAlso add a \\"test\\"."
             """)
     }
 

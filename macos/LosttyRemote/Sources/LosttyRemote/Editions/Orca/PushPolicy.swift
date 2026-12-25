@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Mac's push settings (`editions/orca/push.json`), Orca's rules with
+/// The Mac's push settings (`editions/orca/push.json`), with
 /// Lostty's numbers.
 public struct PushSettings: Codable, Equatable, Sendable {
     /// Push only once the Mac has had no keyboard or mouse input for this
@@ -38,12 +38,12 @@ public struct PushAlert: Codable, Equatable, Sendable {
     public var title: String
     public var body: String
 
-    /// Whitespace squashed to single spaces, then clipped with "…", as
-    /// Orca's.
-    public static func clip(_ text: String, to limit: Int) -> String {
-        let squashed = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        guard squashed.count > limit else { return squashed }
-        return String(squashed.prefix(limit - 1)).trimmingCharacters(in: .whitespaces) + "\u{2026}"
+    /// `text` on one line of at most `limit` characters, ending in "…" when
+    /// there was more.
+    public static func oneLine(_ text: String, to limit: Int) -> String {
+        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard line.count > limit else { return line }
+        return String(line.prefix(limit - 1)).trimmingCharacters(in: .whitespaces) + "\u{2026}"
     }
 }
 
@@ -101,8 +101,8 @@ public struct PushLedger: Codable, Equatable, Sendable {
             last[Self.key(note.sessionID, attention)] = moment.now
             out.append(.alert(PushAlert(
                 noteID: note.id, sessionID: note.sessionID, attention: attention,
-                title: PushAlert.clip(note.title, to: PushAlert.titleLimit),
-                body: PushAlert.clip(note.body, to: PushAlert.bodyLimit))))
+                title: PushAlert.oneLine(note.title, to: PushAlert.titleLimit),
+                body: PushAlert.oneLine(note.body, to: PushAlert.bodyLimit))))
         }
         let kept = Set(waiting.map(\.id))
         for id in sent.keys.filter({ !kept.contains($0) }).sorted(by: { $0.uuidString < $1.uuidString }) {

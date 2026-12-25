@@ -153,8 +153,8 @@ struct OrcaAgentStateTests {
         #expect(quiet == [pane: start])
         #expect(AgentAttention.of(phase: runtime.phase(pane), awaiting: false, wait: nil, quietSince: quiet[pane])
             == .quiet(since: start))
-        #expect(AgentStaleness.label(since: start, now: start.addingTimeInterval(34 * 60)) == "no update in 34m")
-        #expect(AgentStaleness.label(since: start, now: start.addingTimeInterval(3 * 3600)) == "no update in 3h")
+        #expect(AgentStaleness.label(since: start, now: start.addingTimeInterval(40 * 60)) == "quiet for 40m")
+        #expect(AgentStaleness.label(since: start, now: start.addingTimeInterval(3 * 3600)) == "quiet for 3h")
     }
 
     @Test func aHookOrTheWorkingLineVouchesForTheLight() {

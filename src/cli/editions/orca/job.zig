@@ -22,8 +22,7 @@ pub const Options = struct {
 const usage = "usage: wex +job \"<word>\"\n";
 
 /// The `job` command names what a terminal's agent does, `wex +job
-/// Build`, for its row in a card it shares with its royal (the Orca
-/// edition's stacked cards). It makes no ticket and changes nothing the
+/// Build`, for its row in a card it shares with its royal. It makes no ticket and changes nothing the
 /// agent may do; an Installer is told to follow its routine's skill, and
 /// its card shows the install queue. The word reaches the app through
 /// the LOSTTY_TICKET user var as `["job", "<word>"]`. No word, or more

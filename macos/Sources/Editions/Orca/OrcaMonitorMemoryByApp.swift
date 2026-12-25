@@ -145,10 +145,10 @@ struct OrcaMonitorMemoryGroup: Identifiable, Equatable {
     nonisolated static func read(wex: [pid_t: UUID]) -> [OrcaMonitorMemoryGroup] {
         let inWex = owners(wex)
         var pids = [pid_t](repeating: 0, count: 8192)
-        let found = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
+        _ = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)) // the unused end stays 0
         var groups: [String: OrcaMonitorMemoryGroup] = [:]
         var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
-        for pid in pids.prefix(max(found, 0)) where pid > 0 {
+        for pid in pids where pid > 0 {
             var info = rusage_info_v2()
             let ok = withUnsafeMutablePointer(to: &info) {
                 $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V2, $0) }

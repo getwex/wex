@@ -2,7 +2,7 @@
 import Foundation
 
 extension AgentAttention {
-    /// Orca's words for it (`AgentStateDot`), for a dot's help and the
+    /// The words for it, for a dot's help and the
     /// command palette.
     var word: String {
         switch self {
@@ -10,7 +10,7 @@ extension AgentAttention {
         case .failed: "Failed"
         case .needsYou: "Needs you"
         case .working: "Working"
-        case .quiet: "No recent update"
+        case .quiet: "Gone quiet"
         case .done: "Done"
         }
     }
@@ -29,9 +29,9 @@ extension AgentAttention {
 }
 
 /// A zone's agents at a glance: the most urgent one's attention, and how
-/// many need what, in Orca's order: "1 needs permission · 2 need you · 3 working".
+/// many need what, in order: "1 needs permission · 2 need you · 3 working".
 struct AttentionRollup: Equatable {
-    /// Orca's rollup order, most urgent first. A quiet light counts as
+    /// The rollup's order, most urgent first. A quiet light counts as
     /// working: it never counts as done.
     enum Bucket: CaseIterable {
         case permission, failed, needsYou, working, done
