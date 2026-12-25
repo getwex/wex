@@ -209,6 +209,8 @@ build_dmg() {
     grep -q "^Authority=Developer ID Application" "$DIR/part.log" && grep -q "^Timestamp=" "$DIR/part.log" \
       || failed "$DIR/part.log" "${part#"$DIR/export/"} isn't signed as Developer ID with a timestamp"
   done < "$DIR/signed-parts.txt"
+  # Talking voices' word data, partly GPL, which Wex doesn't use (macos/WexSpeech).
+  [ -z "$(find "$APP" -name "*LuxTts*")" ] || fail "the $CH app holds FluidAudio's GPL speech data"
   INFO="$APP/Contents/Info.plist"
   [ "$(/usr/libexec/PlistBuddy -c 'Print :LosttyUpdateFeed' "$INFO")" = "$CH_FEED" ] \
     || fail "the $CH app doesn't carry the update feed $CH_FEED"

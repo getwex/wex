@@ -39,6 +39,17 @@ struct OrcaModelCallsTests {
         #expect(OrcaModelCalls.height(for: [5, 5], limit: 0) == 0)
     }
 
+    @Test func windowsLineEndingsAreLinesToo() {
+        let big = section("big.txt", lines: 2_000).replacingOccurrences(of: "\n", with: "\r\n")
+        let small = section("small.txt", lines: 3).replacingOccurrences(of: "\n", with: "\r\n")
+        #expect(OrcaModelCalls.fit(big + small, toBytes: 10_000_000) == big + small)
+        let fitted = OrcaModelCalls.fit(big + small, toBytes: 2_000)
+        #expect(fitted.utf8.count <= 2_000)
+        #expect(fitted.hasSuffix(small))
+        let noLastNewline = small + "+end\r"
+        #expect(OrcaModelCalls.fit(big + noLastNewline, toBytes: 2_000).utf8.suffix(5).elementsEqual("+end\r".utf8))
+    }
+
     @Test func oneEndlessLineIsStillCutToFit() {
         let diff = section("min.js", lines: 0) + "+" + String(repeating: "x", count: 9_000)
         for limit in [0, 1, 30, 60, 500] {

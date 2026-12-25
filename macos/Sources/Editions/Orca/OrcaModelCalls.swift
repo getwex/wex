@@ -24,17 +24,19 @@ enum OrcaModelCalls {
 
     /// The diff file by file, every byte kept.
     private static func files(in diff: String) -> [String] {
-        var files: [String] = []
-        for line in diff.split(separator: "\n", omittingEmptySubsequences: false) {
-            if files.isEmpty || line.hasPrefix("diff --git ") {
-                files.append(String(line) + "\n")
-            } else {
-                files[files.count - 1] += line + "\n"
-            }
+        var files: [[Substring]] = []
+        for line in lines(of: diff) {
+            if files.isEmpty || line.hasPrefix("diff --git ") { files.append([]) }
+            files[files.count - 1].append(line)
         }
-        // The split leaves nothing after the last newline, or a line without one.
-        files[files.count - 1].removeLast()
-        return files.filter { !$0.isEmpty }
+        // Every line but the diff's last had a newline after it.
+        let last = files.removeLast().joined(separator: "\n")
+        return files.map { $0.joined(separator: "\n") + "\n" } + (last.isEmpty ? [] : [last])
+    }
+
+    /// Split by byte: in Swift "\r\n" is one character, not a "\n".
+    private static func lines(of text: String) -> [Substring] {
+        text.utf8.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).map { Substring($0) }
     }
 
     /// The most any one file may take for all of them to fit in `limit`:
@@ -54,7 +56,7 @@ enum OrcaModelCalls {
     /// many more there were. A first line that's too long is cut.
     private static func shorten(_ file: String, to height: Int) -> String {
         guard file.utf8.count > height else { return file }
-        let lines = file.split(separator: "\n", omittingEmptySubsequences: true)
+        let lines = lines(of: file).filter { !$0.isEmpty }
         let room = height - note(lines.count).utf8.count
         guard room > 0 else { return SummaryPrompt.truncate(file, toBytes: height) }
         var kept: [Substring] = []
