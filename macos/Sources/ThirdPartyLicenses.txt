@@ -5513,6 +5513,7 @@ SOFTWARE.
 
 libintl, from GNU gettext 0.24, LGPL 2.1 or later. Its source is at the address below, and you can build Wex from its own source with another version.
 https://deps.files.ghostty.org/gettext-0.24.tar.gz
+Copyright (C) 1995-2025 Free Software Foundation, Inc.
 
 GNU LESSER GENERAL PUBLIC LICENSE
                        Version 2.1, February 1999
