@@ -81,8 +81,8 @@ fn runArgs(alloc_gpa: Allocator, argsIter: anytype) !u8 {
         var stderr_writer = std.fs.File.stderr().writer(&buffer);
         const stderr = &stderr_writer.interface;
         try stderr.print(
-            \\Ghostty was built without a font discovery mechanism. This is a compile-time
-            \\option. Please review how Ghostty was built from source, contact the
+            \\Wex was built without a font discovery mechanism. This is a compile-time
+            \\option. Please review how Wex was built from source, contact the
             \\maintainer to enable a font discovery mechanism, and try again.
         ,
             .{},

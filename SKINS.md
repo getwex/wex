@@ -92,7 +92,7 @@ Overrides last until reset or until the pane closes. zsh and bash get the
 - Quick Terminal panes are not skinned.
 - fish, nushell, and other non-zsh/bash shells do not get the `skins`
   shell function; run `wex +skins` directly instead.
-- Launching Wex from inside another Wex or Ghostty pane (e.g. via
+- Launching Wex from inside another Wex pane (e.g. via
   `open -a Wex`, or double-clicking from within a terminal)
   inherits that parent app's `GHOSTTY_RESOURCES_DIR`, which breaks the
   `skins` shell function in every new pane. Launch it from Finder, the
@@ -268,6 +268,6 @@ and the bar stays empty. Plan limits show for Pro and Max plans after
 Claude's first reply. Claude Code doesn't share the weekly Fable limit, so
 that row shows as unavailable.
 
-## Updating from upstream Ghostty
+## Updating the engine
 
 See `UPGRADING.md`.

@@ -166,7 +166,7 @@ fn extractDocComments(
     const prefix = findCommonPrefix(lines);
     for (lines.items) |line| {
         try buffer.writer.writeAll("    \\\\");
-        try buffer.writer.writeAll(line[@min(prefix, line.len)..]);
+        try buffer.writer.writeAll(try wexWords(alloc, line[@min(prefix, line.len)..]));
         try buffer.writer.writeAll("\n");
     }
     try buffer.writer.writeAll(";\n");
@@ -187,4 +187,33 @@ fn findCommonPrefix(lines: std.ArrayList([]const u8)) usize {
         m = @min(m, n);
     }
     return m;
+}
+
+/// Wex: the help people read says Wex. The engine's comments stay as they
+/// are, so upstream still merges. What's true only of the engine or its
+/// project (versions, icons, its website) is worded first; the name goes
+/// last. In order, each on the line the one before it left.
+const wex_words = [_][2][]const u8{
+    // Versions are the engine's.
+    .{ "Ghostty 1.", "engine 1." },
+    .{ "was introduced in Ghostty", "was introduced in engine" },
+    .{ "Available since: 1.", "Available since: engine 1." },
+    .{ "Available since 1.", "Available since engine 1." },
+    .{ "Use the official Ghostty icon.", "Use the app's own icon." },
+    .{ "Official variants of the Ghostty icon", "Variants of the engine's original icon" },
+    .{ "Use the official Ghostty icon but", "Use the engine's original icon but" },
+    .{ "main branch. This is the version that was in use during private", "main branch." },
+    .{ "beta testing by thousands of people. It is generally", "It is generally" },
+    .{ "the animation from the Ghostty website", "an animation" },
+    .{ "See the Ghostty website for", "See the GTK docs for" },
+    .{ "ghostty +", "wex +" },
+    .{ "Ghostty", "Wex" },
+    // A real file name.
+    .{ "ghostty/Wex.icns", "ghostty/Ghostty.icns" },
+};
+
+fn wexWords(alloc: std.mem.Allocator, line: []const u8) ![]const u8 {
+    var text = line;
+    for (wex_words) |words| text = try std.mem.replaceOwned(u8, alloc, text, words[0], words[1]);
+    return text;
 }
