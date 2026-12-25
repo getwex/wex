@@ -13,9 +13,6 @@ maintainer, so a reply can take a few days.
 
 Only the latest version of Wex.
 
-Wex is built on [Ghostty](https://github.com/ghostty-org/ghostty). If the
-problem is in Ghostty too, please report it to them as well.
-
 ## What Wex protects against
 
 - Text a terminal shows (a log, a web page, a file) can't control Wex: the app

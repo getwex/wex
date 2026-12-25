@@ -152,16 +152,11 @@ More in [Wex on your iPhone](docs/phone-access.md), or set the Mac up [by hand](
 - A project's `.wex/setup` script runs only after you've seen and approved it, and asks again when it changes.
 - Found a problem? [Report it privately](SECURITY.md).
 
-## Built on Ghostty
-
-Wex started from [Ghostty](https://ghostty.org) and still uses its terminal engine. Wex adds the canvas, the agent tools, voice, tickets and the iPhone app.
-
 ## More
 
 - **[Skills](skills/README.md)**: what Wex teaches Claude Code and Codex, such as opening a helper terminal.
 - **[Contributing](CONTRIBUTING.md)**: build, test and debug Wex, report a bug, send a change.
 - **[Support](SUPPORT.md)**: when a build fails or the phone can't connect.
-- **[Upgrading](UPGRADING.md)**: merging a new Ghostty release into Wex.
 
 ## License
 

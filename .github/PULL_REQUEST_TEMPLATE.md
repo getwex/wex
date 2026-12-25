@@ -8,4 +8,4 @@ List commands, results and anything you couldn’t test. For UI changes, include
 
 ## What should the reviewer look at closely?
 
-Mention changes to permissions, saved data, agent hooks or compatibility with Ghostty. Report vulnerabilities privately through the security policy.
+Mention changes to permissions, saved data, agent hooks or the terminal engine. Report vulnerabilities privately through the security policy.

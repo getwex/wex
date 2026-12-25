@@ -34,11 +34,11 @@ pub fn run(alloc: Allocator) !u8 {
     var stdout_writer = std.fs.File.stdout().writer(&buffer);
     const stdout = &stdout_writer.interface;
     try stdout.writeAll(
-        \\Usage: ghostty [+action] [options]
+        \\Usage: wex [+action] [options]
         \\
-        \\Run the Ghostty terminal emulator or a specific helper action.
+        \\Run the Wex terminal emulator or a specific helper action.
         \\
-        \\If no `+action` is specified, run the Ghostty terminal emulator.
+        \\If no `+action` is specified, run the Wex terminal emulator.
         \\All configuration keys are available as command line options.
         \\To specify a configuration key, use the `--<key>=<value>` syntax
         \\where key and value are the same format you'd put into a configuration

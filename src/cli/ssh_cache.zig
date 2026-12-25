@@ -162,13 +162,13 @@ pub fn runInner(
 
         if (cached) {
             try stdout.print(
-                "'{s}' has Ghostty terminfo installed.\n",
+                "'{s}' has Wex terminfo installed.\n",
                 .{host},
             );
             return 0;
         } else {
             try stdout.print(
-                "'{s}' does not have Ghostty terminfo installed.\n",
+                "'{s}' does not have Wex terminfo installed.\n",
                 .{host},
             );
             return 1;

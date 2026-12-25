@@ -852,7 +852,7 @@ palette: Palette = .{},
 @"cursor-color": ?TerminalColor = null,
 
 /// Lostty: the cursor's color while its terminal isn't focused (the hollow
-/// box). Unset, it's `cursor-color`'s, as in Ghostty.
+/// box). Unset, it's `cursor-color`'s.
 @"cursor-color-unfocused": ?Color = null,
 
 /// The opacity level (opposite of transparency) of the cursor. A value of 1

@@ -6,7 +6,7 @@ A short reproduction, a clearer setup step or a focused fix all help.
 
 Check [Support](SUPPORT.md) and search [open and closed issues](https://github.com/getwex/wex/issues?q=is%3Aissue). If you find a match, add any new steps or version details there. Otherwise [choose a form](https://github.com/getwex/wex/issues/new/choose). For a feature, describe one task and where you get stuck.
 
-For text rendering or input bugs, mention whether the same example fails in unmodified [Ghostty](https://github.com/ghostty-org/ghostty). [Report security problems privately](SECURITY.md).
+[Report security problems privately](SECURITY.md).
 
 ## Send a change
 
@@ -103,16 +103,15 @@ The full Zig suite is slow, so prefer `-Dtest-filter`. Add
 
 | Path                  | What's there                                                      |
 | --------------------- | ----------------------------------------------------------------- |
-| `src/`                | Ghostty's terminal engine, plus Wex's CLI additions in `src/cli/` |
+| `src/`                | The terminal engine, plus the `wex` command in `src/cli/`         |
 | `macos/`              | The Wex Mac and iPhone apps (`macos/Lostty.xcodeproj`)            |
 | `macos/LosttyRemote/` | Swift package the phone uses for SSH and tmux                     |
 | `docs/`               | Wex docs; `docs/skins/` has the example skins config              |
 
-Wex still merges from upstream Ghostty, so code for other platforms
-(`src/apprt/gtk`, `flatpak/`, `snap/` and so on) stays even though Wex is
-Mac-only. Leave it in place. Ghostty's project tooling that the build never
-uses (Nix, Doxygen, examples) was removed. See [UPGRADING.md](UPGRADING.md)
-for merging a new Ghostty release.
+Code for other platforms (`src/apprt/gtk`, `flatpak/`, `snap/` and so on)
+stays even though Wex is Mac-only, because the engine takes updates from
+upstream. Leave it in place. [UPGRADING.md](UPGRADING.md) says how those
+updates are merged.
 
 ### Logging
 
@@ -132,7 +131,7 @@ The `GHOSTTY_LOG` environment variable picks where logs go: `stderr`,
 
 - Run the Debug app straight from the terminal to see `stderr`:
   `macos/build/Debug/Wex.app/Contents/MacOS/wex`
-- Don't launch a dev build from inside another Wex or Ghostty pane with
+- Don't launch a dev build from inside another Wex pane with
   `open`: it inherits that app's `GHOSTTY_RESOURCES_DIR`, and the `skins`
   shell function breaks in every new pane.
 - For memory leaks (Zig can't see leaks in the engine's C libraries), run

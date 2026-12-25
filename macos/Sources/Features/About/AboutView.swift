@@ -4,8 +4,10 @@ struct AboutView: View {
     @Environment(\.openURL) var openURL
 
     private let githubURL = URL(string: "https://github.com/getwex/wex")
-    private let ghosttyURL = URL(string: "https://ghostty.org")
     private let docsURL = URL(string: "https://github.com/getwex/wex/tree/main/docs")
+
+    /// The notices of the open source code inside the app.
+    private let licensesURL = Bundle.main.url(forResource: "ThirdPartyLicenses", withExtension: "txt")
 
     /// Read the commit from the bundle.
     private var build: String? { Bundle.main.infoDictionary?["CFBundleVersion"] as? String }
@@ -61,11 +63,6 @@ struct AboutView: View {
                         .font(.caption)
                         .tint(.secondary)
                         .opacity(0.8)
-                    if let url = ghosttyURL {
-                        Link("Built on Ghostty", destination: url)
-                            .font(.caption)
-                            .opacity(0.8)
-                    }
                 }
                 .textSelection(.enabled)
 
@@ -94,6 +91,14 @@ struct AboutView: View {
                             openURL(url)
                         }
                     }
+                    #if os(macOS)
+                    // Not openURL, which ignores a file in the app.
+                    if let url = licensesURL {
+                        Button("Licenses") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    #endif
                 }
 
                 Text(copyright)
