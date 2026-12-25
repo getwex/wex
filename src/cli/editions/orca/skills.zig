@@ -4,7 +4,7 @@ const Dir = std.fs.Dir;
 const Sha256 = std.crypto.hash.sha2.Sha256;
 const Status = @import("../../claude/hooks.zig").Status;
 
-/// Wex's skills in an agent's skills folder, Orca's way: the `.wex`
+/// Wex's skills in an agent's skills folder: the `.wex`
 /// mark records the sha256 of the bytes Wex installed, so Wex can
 /// tell its own untouched copy (updated silently) from one the owner
 /// edited (left alone). Wex deletes only bytes it can prove it wrote;

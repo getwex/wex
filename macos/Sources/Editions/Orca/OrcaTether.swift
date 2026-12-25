@@ -2,7 +2,7 @@
 import AppKit
 import SwiftUI
 
-/// The crew tether, Orca's crew view on the canvas: thin lines from a
+/// The crew tether, on the canvas: thin lines from a
 /// project's manager card to the cards working its tickets, colored by
 /// ticket state, drawn only while one of those cards is hovered or focused.
 enum OrcaTether {

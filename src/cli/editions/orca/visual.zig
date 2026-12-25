@@ -31,8 +31,8 @@ const size_limit = 5 * 1024 * 1024;
 const retired = [_][]const u8{ "Brainstorm", "Verify", "Planning", "Research", "Investigate", "Marketing" };
 
 /// The `visual` command lists an HTML page an agent wrote under its
-/// terminal in Wex's side menu, which opens it over the window (the Orca
-/// edition's take on Orca's `::orca-visual`): `wex +visual chart.html`.
+/// terminal in Wex's side menu, which opens it over the window:
+/// `wex +visual chart.html`.
 /// The page runs offline, reads only its own folder, and can't talk to
 /// Wex. Running it again on the same page marks it new and reloads it. `--category` says what kind of
 /// page it is, for the side menu's groups. The path reaches the app as the

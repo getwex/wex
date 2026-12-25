@@ -8,7 +8,7 @@ struct OrcaPastSession: Equatable {
     var modified: Date
 }
 
-/// Orca's past sessions, for a zone: the Claude conversations had in its
+/// Past sessions, for a zone: the Claude conversations had in its
 /// folder, newest first, each named by its first prompt. Resume opens one
 /// as a card in the zone.
 enum OrcaPastSessions {

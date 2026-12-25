@@ -16,14 +16,14 @@ enum OrcaHarness {
 
     static let workerRules = """
         Use blocked, not review, if it isn't done. Never hide a failure in the note. \
-        Don't start other work; Wex types your next ticket. \
-        Ask the owner in this terminal, never with a question-prompt tool. \
-        A direct request from the owner still comes first.
+        One ticket at a time: when it's in, wait here and Wex brings the next. \
+        Put your questions in your reply, in plain text, so the owner sees them on the card. \
+        If the owner types here, do that before the ticket.
         """
 
     /// One paragraph in every zone agent's brief: which way work goes.
     static let tierMap = """
-        To tell another agent something, use SendMessage. To hand off work with nothing coming back, \
+        To tell another agent something, use SendMessage. To give work away for good, \
         use the wex-open-terminal skill. For work that must come back, ask the owner or the \
         project's manager to put it on the board as a ticket. To show the owner a chart, table or diagram, \
         write it as an HTML file and run `wex +visual <file>`: it's listed under your \
@@ -40,7 +40,7 @@ enum OrcaHarness {
         it shows on your terminal's row.
         """
 
-    static let managerNews = "Wex types news here when tickets move. Don't poll; end your turn."
+    static let managerNews = "Wex types news here when tickets move. Until then, finish your turn and wait."
 
     /// What a feature's agent is typed: Core's ticket, then the rules.
     static func prompt(for ticket: CanvasTicket, feature: String) -> String {

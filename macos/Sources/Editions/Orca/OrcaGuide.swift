@@ -30,7 +30,7 @@ enum OrcaGuide {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 620, height: 680),
             styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-        window.title = "Wex Beta · \(LosttyEdition.current.title)"
+        window.title = LosttyChannel.current.appName
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: OrcaGuideView(blocks: blocks))
         window.center()

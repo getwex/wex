@@ -2,7 +2,7 @@
 import AppKit
 
 extension AgentAttention {
-    /// Orca's colors (Tailwind's 500s): orange asks permission, red
+    /// The colors (Tailwind's 500s): orange asks permission, red
     /// failed, amber needs you, yellow works, emerald done.
     var color: NSColor {
         switch self {

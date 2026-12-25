@@ -27,7 +27,7 @@ struct OrcaSkillsTests {
         #expect(note.contains("~/.codex/skills/lostty-open-terminal isn't Wex's, so Wex doesn't touch it."))
     }
 
-    /// Orca's pattern: what the skill does, "Use when" with the owner's or
+    /// The pattern: what the skill does, "Use when" with the owner's or
     /// Lostty's literal words in quotes, and the sibling for the rest,
     /// within the Agent Skills limit of 1024 characters.
     @Test func everyBundledSkillHasAShortRoutingDescription() throws {

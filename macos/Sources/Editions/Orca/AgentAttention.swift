@@ -28,7 +28,7 @@ enum PaneWait: String, Codable, Sendable, CaseIterable {
         }
     }
 
-    /// The word on a terminal notice: Orca's.
+    /// The word on a terminal notice.
     var noticeLabel: String {
         switch self {
         case .permission: "Needs permission"

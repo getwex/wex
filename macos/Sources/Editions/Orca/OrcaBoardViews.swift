@@ -205,11 +205,11 @@ enum OrcaRepeatText {
         }
     }
 
-    /// "Daily 9:00", "Hourly at :15", "Weekly Mon 9:00".
+    /// "Daily 9:00", "Every hour at :15", "Weekly Mon 9:00".
     static func short(_ every: OrcaRepeat) -> String {
         let time = String(format: "%d:%02d", every.hour, every.minute)
         switch every.kind {
-        case .hourly: return String(format: "Hourly at :%02d", every.minute)
+        case .hourly: return String(format: "Every hour at :%02d", every.minute)
         case .daily: return "Daily \(time)"
         case .weekdays: return "Weekdays \(time)"
         case .weekly:

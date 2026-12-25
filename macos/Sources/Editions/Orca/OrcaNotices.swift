@@ -3,11 +3,11 @@ import AppKit
 import Combine
 import UserNotifications
 
-/// What a notice says an agent did, in Orca's words.
+/// What a notice says an agent did.
 enum AgentNoticeOutcome: Equatable {
     case needsPermission, needsInput, failed, finished
     /// A ticket's agent reported it: the turn end that matters for a
-    /// ticket (Orca: a worker's ordinary "done" is the coordinator's news).
+    /// ticket (its ordinary "done" is news only for the manager).
     case review(ticket: String), blocked(ticket: String)
 
     init(_ wait: PaneWait) {
@@ -71,7 +71,7 @@ struct OrcaBanner: Equatable {
     let title: String
     let body: String
 
-    /// Orca's title, "lostty / Fix the login - needs permission": the
+    /// The title, "lostty / Fix the login - needs permission": the
     /// project, the pane, then what happened.
     init(pane: UUID, project: ProjectLabel?, paneTitle: String, outcome: AgentNoticeOutcome, body: String) {
         self.pane = pane
@@ -154,7 +154,7 @@ final class OrcaBannerMenu: NSObject {
     }
 }
 
-/// Orca's notification policy for agent notices, in the app and as
+/// The notification policy for agent notices, in the app and as
 /// banners: nothing for a stop you caused, nothing inside the quiet window
 /// after a turn ends (the agent may go on), one per pane per cooldown, and
 /// a ticket's agent only when it reports review or blocked. A banner only

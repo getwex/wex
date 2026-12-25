@@ -1,7 +1,7 @@
 #if os(macOS)
 import SwiftUI
 
-/// "no update in 34m" in a pane's bottom-left corner while its light is
+/// "quiet for 40m" in a pane's bottom-left corner while its light is
 /// quiet (`AgentStaleness`); its light dims meanwhile (`ClaudeTraceLayer`).
 struct OrcaQuietBadge: View {
     let surfaceID: UUID

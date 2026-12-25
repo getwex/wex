@@ -10,16 +10,13 @@ struct OrcaReviewNote: Codable, Equatable, Identifiable {
     var line: Int
     var text: String
 
-    /// Orca's diff note, word for word (`diff-comments-format.ts`): the
-    /// comment on one line, quoted, with backslashes, quotes, returns and
-    /// newlines escaped.
+    /// The note as the agent reads it: where it is, then the owner's words
+    /// on one line, escaped so they can't be taken for another note.
     var formatted: String {
-        let escaped = text
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: "\r", with: "\\r")
-            .replacingOccurrences(of: "\n", with: "\\n")
-        return "File: \(path)\nLine: \(line)\nUser comment: \"\(escaped)\""
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let quoted = (try? encoder.encode(text)).flatMap { String(bytes: $0, encoding: .utf8) } ?? "\"\""
+        return "\(path):\(line)\nMy note: \(quoted)"
     }
 }
 

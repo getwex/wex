@@ -1,7 +1,6 @@
-# Wex Beta · Orca
+# Wex Beta
 
-This edition is Core Wex plus ideas from [Orca](https://github.com/stablyai/orca),
-an open-source app that runs coding agents side by side, adapted to Wex's canvas.
+This is the full Wex: Core, plus everything below.
 
 Go back to Core any time: menu bar → Edition → Core. Your terminals keep
 running, and Core's canvas, zones and tickets are untouched; this edition
@@ -22,7 +21,7 @@ keeps its own data in `~/Library/Application Support/Wex/editions/orca/`.
   side menu's amber pills show what waits. The command palette
   shows each card's state and zone.
 - **A quiet light dims.** If a terminal's light keeps running with no news
-  for 30 minutes, it dims and says "no update in 34m". It is never shown as
+  for 30 minutes, it dims and says "quiet for 40m". It is never shown as
   done just because it went quiet.
 - **Fewer, clearer pings.** Notices say "needs permission", "finished" or
   "failed". You get none for a stop you caused, and ticket agents ping only

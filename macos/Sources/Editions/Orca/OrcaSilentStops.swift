@@ -3,7 +3,7 @@ import Combine
 import Foundation
 
 /// Panes whose agent ended a turn while it held a ticket it never
-/// reported (Orca's silent stop), with that ticket's key. The board marks
+/// reported (a silent stop), with that ticket's key. The board marks
 /// and clears them; the ticket chip, a card's status dot and a zone's
 /// rollup read them.
 ///
@@ -27,7 +27,7 @@ final class OrcaSilentStops: ObservableObject {
 #if os(macOS)
 import Foundation
 
-/// Orca's silent stop on the board: a ticket agent's turn ended, not to
+/// A silent stop on the board: a ticket agent's turn ended, not to
 /// ask the owner anything, while it held a working ticket it never
 /// reported. Lostty marks it, the manager hears one line, the owner gets a
 /// notice; nothing is typed into the agent.

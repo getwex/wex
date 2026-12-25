@@ -20,25 +20,30 @@ struct OrcaModelCallsTests {
         #expect(fitted.utf8.count <= 4_000)
         #expect(fitted.hasSuffix(small))
         #expect(fitted.hasPrefix("diff --git a/Package.resolved"))
-        #expect(fitted.contains("…(diff truncated, "))
+        #expect(fitted.contains(" more lines of this file not shown]"))
     }
 
-    @Test func theMarkerCountsTheBytesLeftOut() throws {
+    @Test func aCutFileKeepsWholeLinesAndCountsTheRest() throws {
         let diff = section("a.swift", lines: 400)
         let fitted = OrcaModelCalls.fit(diff, toBytes: 1_000)
-        let parts = fitted.components(separatedBy: "\n…(diff truncated, ")
-        try #require(parts.count == 2)
-        let kept = parts[0]
-        #expect(diff.hasPrefix(kept))
-        #expect(parts[1] == "\(diff.utf8.count - kept.utf8.count) bytes omitted)\n")
         #expect(fitted.utf8.count <= 1_000)
+        let lines = fitted.split(separator: "\n")
+        let kept = lines.dropLast()
+        #expect(diff.hasPrefix(kept.joined(separator: "\n") + "\n"))
+        #expect(lines.last.map(String.init) == "[\(401 - kept.count) more lines of this file not shown]")
     }
 
-    @Test func aCutSectionEndsOnAWholeLine() throws {
-        let fitted = OrcaModelCalls.fit(section("a.swift", lines: 400), toBytes: 1_000)
-        let kept = try #require(fitted.components(separatedBy: "\n…(diff truncated").first)
-        #expect(kept.split(separator: "\n").last.map { $0.hasPrefix("+a.swift line ") } == true)
-        #expect(section("a.swift", lines: 400).contains(kept + "\n"))
+    @Test func onlyTheTallFilesAreCut() {
+        #expect(OrcaModelCalls.height(for: [10, 500, 20, 900], limit: 430) == 200)
+        #expect(OrcaModelCalls.height(for: [10, 20], limit: 30) == Int.max)
+        #expect(OrcaModelCalls.height(for: [5, 5], limit: 0) == 0)
+    }
+
+    @Test func oneEndlessLineIsStillCutToFit() {
+        let diff = section("min.js", lines: 0) + "+" + String(repeating: "x", count: 9_000)
+        for limit in [0, 1, 30, 60, 500] {
+            #expect(OrcaModelCalls.fit(diff, toBytes: limit).utf8.count <= limit)
+        }
     }
 
     @Test func multibyteTextIsNeverSplitMidCharacter() {

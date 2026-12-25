@@ -138,9 +138,9 @@ struct PushPolicyTests {
     }
 
     @Test func titleAndBodyAreSquashedAndClipped() {
-        #expect(PushAlert.clip("  Allow?\n  Run   the tests ", to: 180) == "Allow? Run the tests")
+        #expect(PushAlert.oneLine("  Allow?\n  Run   the tests ", to: 180) == "Allow? Run the tests")
         let long = String(repeating: "word ", count: 60)
-        let clipped = PushAlert.clip(long, to: 180)
+        let clipped = PushAlert.oneLine(long, to: 180)
         #expect(clipped.count <= 180)
         #expect(clipped.hasSuffix("\u{2026}"))
         var ledger = PushLedger()

@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 import WebKit
 
-/// Orca's `::orca-visual`, for the canvas: an agent writes an HTML page and
+/// An agent's page beside its card: an agent writes an HTML page and
 /// runs `lostty +visual <file>`, which reaches Lostty as the LOSTTY_VISUAL
 /// user var, and the page opens in a card beside the agent's. The page
 /// runs its own scripts, but reaches no network, reads only its own folder,

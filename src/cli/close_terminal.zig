@@ -15,7 +15,7 @@ pub const Options = struct {
     }
 };
 
-/// The `close-terminal` command (Orca edition) closes a helper terminal
+/// The `close-terminal` command closes a helper terminal
 /// this one opened with `+open-terminal`, once its feature is done: `wex
 /// +close-terminal '<id>'`, the session id `+open-terminal` printed (or its
 /// name). Its tab closes with it. Exits 1 when it isn't this terminal's

@@ -30,7 +30,7 @@ const refused = "If Wex can't take it, it types why here.";
 pub const Split = struct { args: []const []const u8, after: ?[]const u8 = null };
 
 /// Takes `--after <key>` out of an add's arguments, wherever it sits: the
-/// smallest piece of Orca's task graph, a ticket that stays queued until
+/// smallest piece of a task graph, a ticket that stays queued until
 /// ticket `key` is done. Null when `--after` comes twice, has no key, or
 /// is on another verb.
 pub fn splitAfter(alloc: Allocator, args: []const []const u8) Allocator.Error!?Split {

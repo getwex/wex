@@ -34,7 +34,7 @@ public struct ConnectionEvent: Codable, Equatable, Sendable, Identifiable {
 }
 
 /// The last `limit` connection events, newest first, for Settings →
-/// Connection Log (Orca's connection log).
+/// Connection Log.
 public struct ConnectionLog: Codable, Equatable, Sendable {
     public static let limit = 50
 

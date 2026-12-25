@@ -62,7 +62,7 @@ const usage =
 /// typed news. `working` also names a branch
 /// Wex made for a new worktree after the feature (`ticket_branch`).
 /// `list` prints the project's tickets from the pane's zone file, and
-/// `show <key>` one ticket in full from the Orca edition's ticket file. A
+/// `show <key>` one ticket in full from the ticket file. A
 /// bad call prints usage and exits 1.
 pub fn run(gpa: Allocator) !u8 {
     var arena_state = std.heap.ArenaAllocator.init(gpa);

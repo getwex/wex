@@ -1,6 +1,6 @@
 ---
 name: wex-captain
-description: Coordinate the current Wex zone from its Captain terminal. Use when the job is Captain, for project catch-ups, instructions to leads, approval batches, close proposals, promises and project rules. Ordinary feature agents keep their own jobs.
+description: Coordinate the current Wex zone from its Captain terminal. Use when the job is Captain, or the owner asks it to "catch me up", for project catch-ups, instructions to leads, approval batches, close proposals, promises and project rules. Ordinary feature agents keep their own jobs. To start a new terminal, use wex-open-terminal.
 ---
 
 # Captain
