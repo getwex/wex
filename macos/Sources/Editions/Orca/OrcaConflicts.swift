@@ -113,6 +113,9 @@ enum OrcaConflicts {
                 text += " A commit that ends up empty can go: `git \(op) --skip`."
             }
         }
+        if pause.operation == .rebase {
+            text += " If a `reword` step is still ahead, ask me for the new message before you reach it."
+        }
         return text + """
 
 

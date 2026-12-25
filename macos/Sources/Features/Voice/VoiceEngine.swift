@@ -1,6 +1,6 @@
 #if os(macOS)
 import AVFoundation
-import FluidAudio
+import WexSpeech
 import Foundation
 
 /// Speech to text on this Mac: NVIDIA's Parakeet (English, v2) through
