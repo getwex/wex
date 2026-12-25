@@ -207,6 +207,11 @@ const wex_words = [_][2][]const u8{
     .{ "the animation from the Ghostty website", "an animation" },
     .{ "See the Ghostty website for", "See the GTK docs for" },
     .{ "ghostty +", "wex +" },
+    .{ "ghostty -e", "wex -e" },
+    .{ "using the `ghostty` CLI", "using the `wex` CLI" },
+    .{ "CLI argument to `ghostty`", "CLI argument to `wex`" },
+    .{ "Example: ghostty --", "Example: wex --" },
+    .{ "This ensures the `ghostty`", "This ensures the `wex`" },
     .{ "Ghostty", "Wex" },
     // A real file name.
     .{ "ghostty/Wex.icns", "ghostty/Ghostty.icns" },
