@@ -41,7 +41,8 @@ worktree if that's gone (ListAgents). Say, in this order:
 - "<what> is installed (<branch> at <commit>)." Keep the words "is installed": they make Wex
   remind that terminal to end its feature.
 - Anything you changed on the way in, such as a conflict you resolved.
-- What the owner still has to check by hand after Restart to Update.
+- Hand checks: only what an agent couldn't test, and why. If there are none, say "Nothing to
+  check". Drop any the terminal's "Checked:" line already covers.
 - "Please conclude it: settle what's left, tell the owner, then run `wex +feature done`."
 - "Checked: <what you saw>".
 
