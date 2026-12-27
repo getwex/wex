@@ -15,12 +15,14 @@
 AUDITS="$(git rev-parse --git-common-dir)/public-audits"
 # The public repo started over in December 2026. Older history never goes out.
 OLD_ROOT=735932bc4a76012ee8fd78f7a3da98d85ee7ceeb
-NEW_ROOT=f05b8c16924f5e9327369309cd0b2b3e09bf5732
+# Its first commit was then reworded, so the history on the first wording stays out too.
+REWORDED_ROOT=f05b8c16924f5e9327369309cd0b2b3e09bf5732
+NEW_ROOT=6ddedae38bf66472010489be37cd763a619a4abe
 KEYS='sk-ant-[A-Za-z0-9_-]{20}|sk-proj-[A-Za-z0-9_-]{20}|[sr]k_(live|test)_[A-Za-z0-9]{16}|whsec_[A-Za-z0-9]{20}|gh[pousr]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{30}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{20}|tskey-[a-z]+-[A-Za-z0-9-]{10}|BEGIN [A-Z ]*PRIVATE KEY-----'
 
 new_history() {
   ROOTS=$(GIT_NO_REPLACE_OBJECTS=1 git rev-list --max-parents=0 "$1") || return 1
-  case "$ROOTS" in *"$OLD_ROOT"*) return 1 ;; *"$NEW_ROOT"*) return 0 ;; esac
+  case "$ROOTS" in *"$OLD_ROOT"*|*"$REWORDED_ROOT"*) return 1 ;; *"$NEW_ROOT"*) return 0 ;; esac
   return 1
 }
 
